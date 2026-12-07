@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>学生端 · 提交作业</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark">批</div>
+      <div>作业初批 · 弱点提炼<small>学生端</small></div>
+    </div>
+    <nav class="nav">
+      <a href="/">首页</a>
+      <a href="/student" class="active">学生端</a>
+      <a href="/teacher">教师端</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap narrow">
+
+  <div class="steps">
+    <div class="step on" id="s1"><i>1</i><span>进入任务</span></div>
+    <div class="step" id="s2"><i>2</i><span>拍照 / 作答</span></div>
+    <div class="step" id="s3"><i>3</i><span>质检与提交</span></div>
+    <div class="step" id="s4"><i>4</i><span>等待发布</span></div>
+  </div>
+
+  <!-- 视图 1：进入任务 -->
+  <section id="view-join">
+    <div class="card">
+      <h3 style="font-size:16px">输入提交码开始</h3>
+      <p class="muted" style="margin:6px 0 16px">提交码由老师在课堂上给出，一般是一串 6 位字母数字。</p>
+      <label class="field"><span>提交码</span>
+        <input type="text" id="in-code" placeholder="例如 MATH3C" style="letter-spacing:2px;text-transform:uppercase">
+      </label>
+      <div class="row" style="gap:12px">
+        <label class="field" style="flex:1;min-width:120px"><span>学号</span>
+          <input type="text" id="in-no" placeholder="例如 07">
+        </label>
+        <label class="field" style="flex:1;min-width:120px"><span>姓名</span>
+          <input type="text" id="in-name" placeholder="例如 孙浩然">
+        </label>
+      </div>
+      <button class="btn primary" id="btn-join" style="width:100%">进入作业任务</button>
+      <p class="muted" id="join-err" style="color:var(--danger);margin:10px 0 0;display:none"></p>
+    </div>
+  </section>
+
+  <!-- 视图 2：提交 -->
+  <section id="view-submit" style="display:none">
+    <div class="card">
+      <div class="row">
+        <div>
+          <div class="muted">当前任务</div>
+          <h3 id="task-title" style="font-size:16px">—</h3>
+          <div class="muted" id="task-meta"></div>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn sm" id="btn-switch">切换任务</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tabs" style="margin-bottom:14px">
+        <button class="tab active" data-mode="photo">📷 拍照上传</button>
+        <button class="tab" data-mode="text">⌨️ 文字作答</button>
+      </div>
+
+      <div id="pane-photo">
+        <div class="dropzone" id="drop">
+          <div class="big">📄</div>
+          <div><b>点击选择照片</b> 或把图片拖进来</div>
+          <div class="muted" style="margin-top:4px">建议正对纸面、光线充足，整页作答区都要拍进去</div>
+          <input type="file" id="file" accept="image/*" capture="environment" style="display:none">
+        </div>
+        <div class="preview" id="preview" style="display:none">
+          <img id="preview-img" alt="作业预览">
+          <button class="btn sm" id="btn-clear" style="position:absolute;top:8px;right:8px">重新选择</button>
+        </div>
+      </div>
+
+      <div id="pane-text" style="display:none">
+        <label class="field"><span>把你的答案敲进来（也可只写关键步骤）</span>
+          <textarea id="text-answer" placeholder="第1题 x=3&#10;第2题 (x-2)²=5&#10;……"></textarea>
+        </label>
+      </div>
+
+      <button class="btn primary" id="btn-submit" style="width:100%;margin-top:14px">提交作业</button>
+      <p class="muted" style="text-align:center;margin:8px 0 0">提交后不会立刻看到分数，老师复核完统一点「释放结果」后可见</p>
+    </div>
+  </section>
+
+  <!-- 视图 3：结果 -->
+  <section id="view-result" style="display:none"></section>
+
+  <!-- 视图 4：我的成绩 -->
+  <section id="view-score" style="display:none"></section>
+
+</main>
+
+<script src="/js/common.js"></script>
+<script src="/js/student.js"></script>
+</body>
+</html>

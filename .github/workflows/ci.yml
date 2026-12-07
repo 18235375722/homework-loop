@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 语法检查
+        run: python -m compileall -q server run.py
+
+      - name: 依赖安装
+        run: pip install -q -r requirements.txt
+
+      - name: 导入检查（无密钥也能启动）
+        run: GRADE_API_KEY=dummy GRADE_MODEL=dummy python -c "import server.app; import server.grader; import server.db; print('import ok')"
+
+      - name: 前端脚本语法
+        run: |
+          python - <<'PY'
+          import re, pathlib, subprocess, tempfile, sys
+          ok = True
+          for p in pathlib.Path("server/static").glob("*.html"):
+              html = p.read_text(encoding="utf-8")
+              for i, js in enumerate(re.findall(r"<script(?![^>]*src=)[^>]*>(.*?)</script>", html, re.S)):
+                  if not js.strip():
+                      continue
+                  f = tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8")
+                  f.write(js)
+                  f.close()
+                  r = subprocess.run(["node", "--check", f.name], capture_output=True, text=True)
+                  if r.returncode != 0:
+                      print(f"{p} script#{i} 语法错误\n{r.stderr}")
+                      ok = False
+          sys.exit(0 if ok else 1)
+          PY

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>教师端 · 复核与讲评</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark">批</div>
+      <div>作业初批 · 弱点提炼<small>教师端</small></div>
+    </div>
+    <nav class="nav">
+      <a href="/">首页</a>
+      <a href="/student">学生端</a>
+      <a href="/teacher" class="active">教师端</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- ===== 任务创建 / 选择 ===== -->
+  <section class="card" id="task-create">
+    <div class="row" style="justify-content:space-between">
+      <h3 style="font-size:16px">创建作业任务</h3>
+      <div class="row" style="gap:8px">
+        <select id="sel-task" style="width:auto;min-width:230px"><option value="">选择已有任务…</option></select>
+        <button class="btn sm" id="btn-goto">打开</button>
+      </div>
+    </div>
+    <div class="taskbar" style="margin-top:14px">
+      <label class="field" style="margin:0"><span>任务标题</span>
+        <input type="text" id="in-title" placeholder="例如 高一(3)班 数学 第3章小测">
+      </label>
+      <label class="field" style="margin:0"><span>学科</span>
+        <input type="text" id="in-subject" placeholder="数学">
+      </label>
+      <label class="field" style="margin:0"><span>截止时间</span>
+        <input type="datetime-local" id="in-deadline">
+      </label>
+      <button class="btn primary" id="btn-create">创建任务</button>
+    </div>
+  </section>
+
+  <!-- ===== 任务面板 ===== -->
+  <section id="task-panel" style="display:none">
+
+    <div class="card" style="margin-top:16px">
+      <div class="row">
+        <div style="min-width:240px">
+          <h3 id="cur-title" style="font-size:17px">—</h3>
+          <div class="muted" id="cur-meta" style="margin-top:4px"></div>
+        </div>
+        <div class="spacer"></div>
+        <div class="code-chip" id="cur-code">—</div>
+        <button class="btn sm" id="btn-copy-link">复制学生入口</button>
+        <button class="btn sm" id="btn-export">导出讲评提纲</button>
+        <button class="btn primary" id="btn-release">释放结果</button>
+      </div>
+
+      <div class="stat-grid">
+        <div class="stat"><b id="st-total">0</b><span>已提交</span></div>
+        <div class="stat green"><b id="st-passed">0</b><span>直接通过</span></div>
+        <div class="stat amber"><b id="st-low">0</b><span>低可信度退回</span></div>
+        <div class="stat red"><b id="st-unrec">0</b><span>不可识别退回</span></div>
+      </div>
+
+      <!-- 教师批量代传 -->
+      <div style="border-top:1px solid var(--line);padding-top:14px;margin-top:4px">
+        <div class="row">
+          <b style="font-size:13.5px">教师代传照片</b>
+          <span class="muted">支持多选；文件名建议写成「学号_姓名.jpg」，系统会自动认领</span>
+          <div class="spacer"></div>
+          <input type="file" id="batch-files" accept="image/*" multiple hidden>
+          <button class="btn sm" id="btn-batch">选择照片并代传</button>
+        </div>
+        <div class="muted" id="batch-hint" style="margin-top:6px"></div>
+      </div>
+    </div>
+
+    <!-- ===== Tab 区 ===== -->
+    <div class="tabs" style="margin-top:20px">
+      <button class="tab active" data-tab="passed">直接通过 <span class="cnt" id="c-passed">0</span></button>
+      <button class="tab" data-tab="low">低可信度退回 <span class="cnt" id="c-low">0</span></button>
+      <button class="tab" data-tab="unrec">不可识别退回 <span class="cnt" id="c-unrec">0</span></button>
+      <button class="tab" data-tab="all">提交名单 <span class="cnt" id="c-all">0</span></button>
+      <button class="tab" data-tab="insights">共性弱点提炼</button>
+      <button class="tab" data-tab="feedback">校准记录 <span class="cnt" id="c-fb">0</span></button>
+    </div>
+
+    <div id="panel-passed" class="panel"></div>
+    <div id="panel-low" class="panel" style="display:none"></div>
+    <div id="panel-unrec" class="panel" style="display:none"></div>
+    <div id="panel-all" class="panel" style="display:none"></div>
+    <div id="panel-insights" class="panel" style="display:none"></div>
+    <div id="panel-feedback" class="panel" style="display:none"></div>
+  </section>
+
+</main>
+
+<!-- 详情弹层 -->
+<div class="modal-mask" id="modal">
+  <div class="modal">
+    <div class="row"><h3 id="modal-title">批改详情</h3><div class="spacer"></div>
+      <button class="btn sm" id="modal-close">关闭</button></div>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<script src="/js/common.js"></script>
+<script src="/js/teacher.js"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "api_key": "把密钥填在这里",
+  "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+  "model": "把模型名或推理接入点 ID 填在这里",
+  "timeout": 60
+}

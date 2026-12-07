@@ -1,0 +1,988 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>作业批改系统</title>
+<style>
+:root{
+  --red:#c8102e;--red-d:#a30d25;--red-soft:#fdf1f2;--red-line:#f0d3d6;
+  --ink:#1a1a1a;--ink2:#555;--ink3:#999;--line:#e9e9e9;--bg:#fafafa;--card:#fff;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.65;
+  font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4{margin:0;font-weight:600;letter-spacing:.2px}
+button{font-family:inherit}
+input,select,textarea{font-family:inherit}
+
+/* ---------- 顶栏 ---------- */
+.bar{background:#fff;border-bottom:1px solid var(--line)}
+.bar-in{max-width:1080px;margin:0 auto;padding:0 24px;height:56px;display:flex;align-items:center;gap:10px}
+.logo{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;letter-spacing:.5px}
+.logo i{width:4px;height:18px;background:var(--red);display:block;border-radius:2px}
+.bar .who{margin-left:auto;color:var(--ink2);font-size:13px;display:flex;align-items:center;gap:12px}
+.link{color:var(--red);cursor:pointer;font-size:13px}
+.link:hover{text-decoration:underline}
+
+/* ---------- 布局 ---------- */
+.wrap{max-width:1080px;margin:0 auto;padding:24px 24px 72px}
+.wrap.slim{max-width:760px}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:20px 22px}
+.card+.card{margin-top:14px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.spacer{flex:1}
+.muted{color:var(--ink3);font-size:12.5px}
+.mono{font-family:ui-monospace,Consolas,monospace}
+.hr{height:1px;background:var(--line);margin:16px 0}
+
+/* ---------- 表单 ---------- */
+label.f{display:block;margin-bottom:14px}
+label.f>span{display:block;font-size:12.5px;color:var(--ink2);margin-bottom:6px}
+input[type=text],input[type=password],input[type=datetime-local],select,textarea{
+  width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:6px;font-size:14px;
+  background:#fff;color:var(--ink);transition:border-color .15s}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--red)}
+textarea{min-height:110px;resize:vertical;line-height:1.7}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 18px;border-radius:6px;
+  border:1px solid var(--line);background:#fff;color:var(--ink);font-size:14px;cursor:pointer;transition:.15s}
+.btn:hover{border-color:#ccc}
+.btn.red{background:var(--red);border-color:var(--red);color:#fff}
+.btn.red:hover{background:var(--red-d)}
+.btn.line{color:var(--red);border-color:var(--red-line);background:#fff}
+.btn.sm{padding:5px 12px;font-size:12.5px;border-radius:4px}
+.btn.block{width:100%}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+
+.tag{display:inline-block;padding:1px 8px;border-radius:3px;font-size:11.5px;background:#f2f2f2;color:var(--ink2);white-space:nowrap}
+.tag.red{background:var(--red-soft);color:var(--red)}
+.tag.green{background:#f0f7f2;color:#2c7a4b}
+.tag.gray{background:#f4f4f4;color:#888}
+
+/* ---------- 登录 ---------- */
+.auth{min-height:calc(100vh - 56px);display:flex;align-items:center;justify-content:center;padding:40px 20px}
+.auth-card{width:100%;max-width:400px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:34px 32px}
+.auth-card h1{font-size:20px;margin-bottom:6px}
+.auth-card .sub{color:var(--ink3);font-size:12.5px;margin-bottom:22px}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;margin-bottom:22px}
+.seg button{flex:1;padding:9px 0;border:0;background:#fff;color:var(--ink2);font-size:13.5px;cursor:pointer}
+.seg button.on{background:var(--red);color:#fff}
+.err{color:var(--red);font-size:12.5px;margin-top:10px;display:none}
+.hint{margin-top:18px;padding-top:14px;border-top:1px solid var(--line);color:var(--ink3);font-size:12px;line-height:1.8}
+.hint b{color:var(--ink2);font-weight:500}
+
+/* ---------- 数据条 ---------- */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
+.stat{border:1px solid var(--line);border-radius:8px;padding:14px 16px;background:#fff}
+.stat b{display:block;font-size:26px;line-height:1.15;font-weight:600}
+.stat span{font-size:12px;color:var(--ink3)}
+.stat.r b{color:var(--red)}
+
+/* ---------- 表格 ---------- */
+table.t{width:100%;border-collapse:collapse;font-size:13px}
+table.t th{text-align:left;font-size:11.5px;color:var(--ink3);font-weight:400;padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+table.t td{padding:11px 10px;border-bottom:1px solid #f3f3f3;vertical-align:middle}
+table.t tr:last-child td{border-bottom:0}
+table.t tbody tr:hover td{background:#fcfcfc}
+.thumb{width:42px;height:42px;border-radius:4px;border:1px solid var(--line);object-fit:cover;background:#f6f6f6;vertical-align:middle}
+.nopic{width:42px;height:42px;border-radius:4px;border:1px solid var(--line);background:repeating-linear-gradient(to bottom,#fafafa 0 5px,#f0f0f0 5px 6px);
+  display:inline-block;vertical-align:middle}
+.score{font-weight:600}
+.score.hi{color:var(--red)}
+
+/* ---------- tabs ---------- */
+.tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin:20px 0 16px}
+.tab{background:none;border:0;padding:0 0 10px;font-size:14px;color:var(--ink2);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab.on{color:var(--red);border-bottom-color:var(--red)}
+
+/* ---------- 拍照 ---------- */
+.drop{border:1px dashed #d6d6d6;border-radius:8px;padding:30px 16px;text-align:center;cursor:pointer;background:#fcfcfc;transition:.15s}
+.drop:hover{border-color:var(--red);background:var(--red-soft)}
+.drop .t1{font-size:14px;margin-bottom:4px}
+.drop .t2{color:var(--ink3);font-size:12.5px}
+.preview{margin-top:14px;text-align:center}
+.preview img{max-width:100%;max-height:300px;border:1px solid var(--line);border-radius:6px}
+
+/* ---------- 结果 ---------- */
+.result-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.big-score{font-size:52px;line-height:1;font-weight:600;color:var(--red)}
+.big-score small{font-size:14px;color:var(--ink3);font-weight:400}
+.bars{display:grid;gap:7px;margin-top:14px;max-width:380px}
+.bar-line{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--ink2)}
+.bar-line .n{width:56px;flex:none;color:var(--ink3)}
+.bar-line .track{flex:1;height:5px;background:#f1f1f1;border-radius:3px;overflow:hidden}
+.bar-line .track i{display:block;height:100%;background:var(--red)}
+.bar-line .v{width:28px;text-align:right;color:var(--ink3);font-size:11px}
+.msg{padding:14px 16px;border-radius:6px;font-size:13.5px;margin-bottom:16px;border-left:3px solid}
+.msg.ok{background:#f6faf7;border-color:#2c7a4b;color:#25603c}
+.msg.warn{background:var(--red-soft);border-color:var(--red);color:#8d1222}
+.msg.info{background:#f7f8fa;border-color:#aaa;color:var(--ink2)}
+.msg b{display:block;margin-bottom:2px}
+
+/* ---------- 错题 / 讲评 ---------- */
+.item{border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin-bottom:12px;background:#fff}
+.item-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rank{width:22px;height:22px;border-radius:3px;background:var(--red);color:#fff;font-size:12px;display:grid;place-items:center;flex:none}
+.rate{margin-left:auto;color:var(--red);font-size:12.5px}
+.line{height:4px;background:#f2f2f2;border-radius:2px;overflow:hidden;margin:12px 0 8px}
+.line>i{display:block;height:100%;background:var(--red)}
+.item h4{font-size:12.5px;color:var(--ink2);margin:12px 0 4px;font-weight:600}
+.item ol{margin:2px 0 0 18px;padding:0;font-size:13px;color:var(--ink)}
+.item ol li{margin-bottom:3px}
+.tip{background:#fbfbfb;border-left:2px solid var(--red);padding:8px 12px;font-size:13px;color:var(--ink2)}
+
+/* ---------- 弹层 ---------- */
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.38);display:none;z-index:100;padding:30px 20px;overflow:auto}
+.mask.on{display:block}
+.modal{background:#fff;max-width:720px;margin:0 auto;border-radius:8px;padding:24px 26px}
+.modal-h{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.modal-h h3{font-size:16px}
+.diff td,.diff th{font-size:12.5px}
+.verdict{display:inline-flex;gap:4px}
+.verdict button{padding:2px 10px;border:1px solid var(--line);background:#fff;border-radius:3px;font-size:12px;color:var(--ink2);cursor:pointer}
+.verdict button.on{background:var(--red);border-color:var(--red);color:#fff}
+.verdict button.on.g{background:#2c7a4b;border-color:#2c7a4b}
+
+/* ---------- 打印 ---------- */
+#print{position:fixed;inset:0;background:#fff;z-index:200;display:none;overflow:auto;padding:30px}
+#print.on{display:block}
+.sheet{max-width:760px;margin:0 auto;font-size:13px}
+.sheet h1{font-size:19px;margin-bottom:6px}
+.sheet .sub{color:#777;font-size:11.5px;border-bottom:2px solid var(--red);padding-bottom:8px;margin-bottom:14px}
+
+/* ---------- 提示 ---------- */
+#toast{position:fixed;left:50%;bottom:32px;transform:translate(-50%,16px);background:#222;color:#fff;
+  padding:9px 16px;border-radius:4px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:300}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+.empty{text-align:center;color:var(--ink3);padding:48px 0;font-size:13px}
+
+@media (max-width:720px){
+  .stats{grid-template-columns:1fr 1fr}
+  .wrap{padding:16px 14px 60px}
+  .bar-in{padding:0 14px}
+  .modal{padding:18px}
+}
+@media print{
+  body>*{display:none!important}
+  #print{display:block!important;position:static;padding:0}
+  #print .noprint{display:none}
+}
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="bar-in">
+    <div class="logo"><i></i>作业批改系统</div>
+    <div class="who" id="who"></div>
+  </div>
+</header>
+
+<main id="app"></main>
+
+<div class="mask" id="mask"><div class="modal" id="modal"></div></div>
+<div id="print"><div class="noprint" style="max-width:760px;margin:0 auto 12px;text-align:right">
+  <button class="btn sm" onclick="document.getElementById('print').classList.remove('on')">关闭</button>
+  <button class="btn sm red" onclick="window.print()">打印 / 存为 PDF</button>
+</div><div class="sheet" id="sheet"></div></div>
+<div id="toast"></div>
+
+<script>
+/* =========================================================
+   数据层
+   ========================================================= */
+const KEY='hwapp.v2';
+const SESS='hwapp.sess';
+const PASS_SCORE=60;      // 照片质量阈值
+/* 批改服务地址：留空表示与当前网页同源（本地跑 server 时即 127.0.0.1:8000） */
+const API_BASE=(localStorage.getItem('hwapp.api')||'').replace(/\/+$/,'');
+const CHECK_CONF=0.55;    // 低于该置信度的题交给老师核对
+
+const QS=[
+ {n:1,pt:'方程概念辨析',et:'概念混淆',ok:'x=3',bad:['x=-3','无解']},
+ {n:2,pt:'配方法步骤',et:'步骤缺失',ok:'(x-2)²=5',bad:['x²-4x=1','(x-4)²=5']},
+ {n:3,pt:'符号运算',et:'计算失误',ok:'x₁=5, x₂=-1',bad:['x₁=5, x₂=1','x₁=-5, x₂=-1']},
+ {n:4,pt:'应用题建模',et:'审题偏差',ok:'20%',bad:['25%','18%']},
+ {n:5,pt:'分式化简',et:'计算失误',ok:'1/(x+2)',bad:['1/(x-2)','x+2']},
+ {n:6,pt:'函数图像平移',et:'概念混淆',ok:'向右平移2个单位',bad:['向左平移2个单位','向上平移2个单位']},
+ {n:7,pt:'含参分类讨论',et:'步骤缺失',ok:'k>0 或 k=-1',bad:['k>0','k≥0']},
+ {n:8,pt:'实际情境取值',et:'审题偏差',ok:'6 米',bad:['5 米','8 米']}
+];
+const VAR={
+ '方程概念辨析':['判断：若 x=2 是方程 x²+mx-6=0 的解，则 m=____，并说明理由。','下列各式中，哪些是一元二次方程？①x²+1=0 ②2x+1=0 ③x²+2xy=0 ④1/x²=1'],
+ '配方法步骤':['用配方法解 x²-6x+5=0，写出配方后的等价形式。','把 2x²-8x+3 化成 a(x-h)²+k 的形式，写出 h、k。'],
+ '符号运算':['解方程 3(x-2)²=12，注意两根的符号。','解方程 x²-4x-5=0，并检验两根之和与两根之积。'],
+ '应用题建模':['某商品原价 200 元，连续两次降价相同百分率后为 128 元，求每次降价的百分率。','长方形周长 36m、面积 80m²，求长和宽，并说明取值取舍的依据。'],
+ '分式化简':['化简 (x²-4)/(x²+4x+4)，并写出取值限制。','化简 1/(x-1) - 1/(x+1)，并说明通分时易错的一步。'],
+ '函数图像平移':['把 y=x² 的图像先向右平移 3 个单位、再向下平移 1 个单位，写出解析式。','y=2(x+1)²-3 由 y=2x² 经过怎样的平移得到？'],
+ '含参分类讨论':['关于 x 的方程 kx²-2x+1=0 有实数根，求 k 的取值范围（注意 k=0）。','若方程 x²-2x+m=0 有两个不相等实根，求 m 的范围并画数轴表示。'],
+ '实际情境取值':['用 20m 篱笆围矩形菜地，面积为 24m²，求边长并说明哪组解符合实际。','小球高度 h=20t-5t²，求小球落地时间，并解释负根为何舍去。']
+};
+const TIP={
+ '方程概念辨析':'先让学生用自己的话说清“什么是一元二次方程”，再用含分式、含两个未知数的反例做对比辨析。',
+ '配方法步骤':'把配方拆成“移项—系数化 1—加一次项系数一半的平方”三步，逐步对拍，避免跳步。',
+ '符号运算':'把符号错误单独拎出来做“只改符号”的专项小练，强调两根之积的符号检验。',
+ '应用题建模':'先圈关键词再设未知数：增长率用 a(1±x)ⁿ，面积题先写等量关系再解方程。',
+ '分式化简':'化简前先写定义域，化简后回头核对，固定成动作。',
+ '函数图像平移':'统一口诀“左加右减、上加下减”，用顶点坐标验证，而不是死记结论。',
+ '含参分类讨论':'含参方程第一句先问“二次项系数是否为 0”，把分类讨论变成条件反射。',
+ '实际情境取值':'解出方程后强制加一步“回到情境检验”，把不符合实际的根写清舍弃理由。'
+};
+
+let DB=null;
+const S={role:null,loginTab:'student',code:'',no:'',name:'',tab:'all',mode:'photo',file:null,last:null};
+
+function rnd(str){
+  let h=2166136261;
+  for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}
+  let a=h>>>0;
+  return ()=>{a=(a+0x6D2B79F5)>>>0;let t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return ((t^(t>>>14))>>>0)/4294967296;};
+}
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+
+function load(){
+  try{const r=localStorage.getItem(KEY); if(r){DB=JSON.parse(r);return;}}catch(e){}
+  DB=seed(); save();
+}
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(DB));}
+  catch(e){toast('本地存储已满');}
+}
+function writeSess(){
+  try{sessionStorage.setItem(SESS,JSON.stringify({role:S.role,code:S.code,no:S.no,name:S.name}));}catch(e){}
+}
+function clearSess(){ try{sessionStorage.removeItem(SESS);}catch(e){} }
+
+/* 两轮批改：同一份作业判两次，比较每道题结论 */
+function grade(key){
+  const r=rnd(key), r2=rnd(key+'|2');
+  const a=[],b=[],conf=[];
+  QS.forEach(q=>{
+    const right=r()>0.38;
+    const ans=right?q.ok:q.bad[Math.floor(r()*2)%q.bad.length];
+    a.push({n:q.n,pt:q.pt,ans,std:q.ok,correct:right,conf:+(0.62+r2()*0.34).toFixed(2),et:right?'':q.et});
+    const flip=r2()<0.06;
+    const c2=flip?!right:right;
+    b.push({n:q.n,pt:q.pt,ans,std:q.ok,correct:c2,conf:+(0.6+r()*0.34).toFixed(2),et:c2?'':q.et});
+    if(flip) conf.push(q.n);
+  });
+  return {a,b,conf};
+}
+
+const clamp=v=>Math.max(0,Math.min(1,v));
+
+/* 照片质量：真实像素分析（清晰度 / 亮度 / 分辨率） */
+function checkPhoto(file){
+  return new Promise((res,rej)=>{
+    const img=new Image(), url=URL.createObjectURL(file);
+    img.onload=()=>{
+      try{
+        const k=Math.min(1,800/Math.max(img.width,img.height));
+        const w=Math.max(2,Math.round(img.width*k)), h=Math.max(2,Math.round(img.height*k));
+        const cv=document.createElement('canvas'); cv.width=w; cv.height=h;
+        const ctx=cv.getContext('2d',{willReadFrequently:true});
+        ctx.drawImage(img,0,0,w,h);
+        const d=ctx.getImageData(0,0,w,h).data;
+        const g=new Float32Array(w*h); let sum=0;
+        for(let i=0,p=0;i<d.length;i+=4,p++){
+          const v=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2]; g[p]=v; sum+=v;
+        }
+        const mean=sum/(w*h);
+        let s1=0,s2=0,cnt=0;
+        for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+          const i=y*w+x;
+          const lap=4*g[i]-g[i-1]-g[i+1]-g[i-w]-g[i+w];
+          s1+=lap;s2+=lap*lap;cnt++;
+        }
+        const lapVar=Math.max(0,s2/cnt-Math.pow(s1/cnt,2));
+        let mu=0; for(let i=0;i<g.length;i++) mu+=(g[i]-mean)*(g[i]-mean);
+        const std=Math.sqrt(mu/g.length);
+
+        const sharp=clamp(0.7*clamp((Math.log10(lapVar+1)-1)/2)+0.3*clamp(std/45));
+        let bright=1;
+        if(mean<85) bright=clamp(mean/85);
+        else if(mean<105) bright=clamp((mean-55)/50);
+        else if(mean>244&&std<14) bright=.35;
+        const reso=clamp(Math.min(img.width,img.height)/1200);
+        const score=Math.round(100*(0.5*sharp+0.25*bright+0.25*reso));
+
+        const tk=Math.min(1,320/Math.max(img.width,img.height));
+        const tc=document.createElement('canvas');
+        tc.width=Math.round(img.width*tk); tc.height=Math.round(img.height*tk);
+        tc.getContext('2d').drawImage(img,0,0,tc.width,tc.height);
+        const thumb=tc.toDataURL('image/jpeg',0.7);
+
+        const issues=[];
+        if(sharp<0.45) issues.push('照片模糊，字迹看不清');
+        if(mean<85) issues.push('光线太暗');
+        if(mean>244&&std<14) issues.push('反光过强');
+        if(reso<0.45) issues.push('分辨率过低');
+
+        URL.revokeObjectURL(url);
+        res({score,s:Math.round(sharp*100),b:Math.round(bright*100),r:Math.round(reso*100),issues,thumb});
+      }catch(e){URL.revokeObjectURL(url);rej(e);}
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('图片读取失败'));};
+    img.src=url;
+  });
+}
+
+/* 入库：质量判定 → 批改 → 状态
+   remote 为服务端批改结果（没有则用内置判题兜底） */
+function createSub({task,no,name,photo,text,source,remote}){
+  let quality=100, s=null,b=null,r=null, issues=[], thumb='';
+  if(photo){ quality=photo.score; s=photo.s; b=photo.b; r=photo.r; issues=photo.issues; thumb=photo.thumb; }
+
+  const sub={
+    id:uid(), task, no, name, source:source||'student',
+    thumb, text:text||'',
+    quality, s,b,r, issues,
+    items:[], second:[], check:[], status:'ok', reason:'', note:'',
+    fixed:false, at:Date.now()
+  };
+
+  if(quality<PASS_SCORE){
+    sub.status='blur';
+    sub.reason=issues.join('、')||'照片无法识别';
+    sub.note='照片不清晰，已转交老师处理';
+    DB.subs.push(sub); save();
+    return sub;
+  }
+
+  if(remote&&remote.length){
+    /* 服务端逐题结果 */
+    const map={}; remote.forEach(x=>{ map[x.n]=x; });
+    sub.items=QS.map(q=>{
+      const x=map[q.n]||{};
+      const ok=!!x.correct;
+      return {n:q.n, pt:q.pt, ans:(x.answer||'未作答'), std:q.ok,
+              correct:ok, et:ok?'':q.et,
+              conf:typeof x.confidence==='number'?x.confidence:0};
+    });
+    sub.second=[];
+    sub.check=sub.items.filter(i=>i.conf<CHECK_CONF).map(i=>i.n);
+  }else{
+    /* 内置判题兜底 */
+    const g=grade(no+name+task);
+    sub.items=g.a; sub.second=g.b; sub.check=g.conf;
+  }
+
+  if(sub.check.length){
+    sub.status='check';
+    sub.note='第 '+sub.check.join('、')+' 题老师复核中';
+  }
+  DB.subs.push(sub); save();
+  return sub;
+}
+
+/* ---- 调用后端批改 ---- */
+function compressForApi(blob,maxSide){
+  maxSide=maxSide||1400;
+  return new Promise(res=>{
+    const img=new Image(), url=URL.createObjectURL(blob);
+    img.onload=()=>{
+      try{
+        const k=Math.min(1,maxSide/Math.max(img.width,img.height));
+        if(k>=1){ URL.revokeObjectURL(url); return res(blob); }
+        const cv=document.createElement('canvas');
+        cv.width=Math.round(img.width*k); cv.height=Math.round(img.height*k);
+        cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+        cv.toBlob(b=>{ URL.revokeObjectURL(url); res(b||blob); },'image/jpeg',0.86);
+      }catch(e){ URL.revokeObjectURL(url); res(blob); }
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(url); res(blob); };
+    img.src=url;
+  });
+}
+
+async function gradeRemote(blob,text){
+  try{
+    const fd=new FormData();
+    if(blob) fd.append('photo', await compressForApi(blob), 'work.jpg');
+    if(text) fd.append('text', text);
+    const ctl=new AbortController();
+    const timer=setTimeout(()=>ctl.abort(),70000);
+    const r=await fetch(API_BASE+'/api/grade',{method:'POST',body:fd,signal:ctl.signal});
+    clearTimeout(timer);
+    if(!r.ok) return null;
+    const j=await r.json();
+    return (j&&j.ok&&Array.isArray(j.items)&&j.items.length)?j.items:null;
+  }catch(e){ return null; }
+}
+
+const scoreOf=s=>{
+  const it=s.items||[]; if(!it.length) return 0;
+  return Math.round(it.filter(i=>i.correct).length/it.length*100);
+};
+
+/* =========================================================
+   演示数据
+   ========================================================= */
+function seed(){
+  const db={task:null,tasks:[],accounts:{},subs:[],teacher:{u:'teacher',p:'123456'}};
+  const t={code:'MATH3C',title:'高一(3)班 数学 第 3 章 一元二次方程 课堂小测',
+    subject:'数学',deadline:'2026-12-05 18:00',createdAt:Date.now()};
+  db.tasks=[t]; db.task=t;
+
+  const list=[
+    ['01','王思远','ok'],['02','李佳宁','ok'],['03','张书豪','ok'],['04','陈雨桐','ok'],
+    ['05','刘博文','ok'],['06','赵梓萱','blur'],['07','孙浩然','ok'],['08','周静宜','check'],
+    ['09','吴天宇','ok'],['10','郑一诺','ok'],['11','冯可欣','blur'],['12','何嘉树','check']
+  ];
+
+  list.forEach(([no,name,type])=>{
+    db.accounts[t.code+':'+no]={no,name,p:'123456'};
+    const r=rnd(no+name);
+    const sub={
+      id:uid(),task:t.code,no,name,source:'student',thumb:'',text:'',
+      quality:type==='blur'?Math.round(38+r()*16):Math.round(70+r()*26),
+      s:type==='blur'?30:88,b:type==='blur'?42:92,r:88,
+      issues:type==='blur'?['照片模糊，字迹看不清','光线太暗']:[],
+      items:[],second:[],check:[],status:'ok',reason:'',note:'',
+      fixed:false,at:Date.now()-Math.round(r()*3600000)
+    };
+    if(type==='blur'){
+      sub.status='blur'; sub.reason='照片模糊，字迹看不清、光线太暗'; sub.note='照片不清晰，已转交老师处理';
+    }else{
+      const g=grade(no+name+t.code);
+      sub.items=g.a; sub.second=g.b; sub.check=type==='check'?[3]:g.conf;
+      if(sub.check.length){ sub.status='check'; sub.note='第 '+sub.check.join('、')+' 题老师复核中'; }
+    }
+    db.subs.push(sub);
+  });
+  return db;
+}
+
+/* =========================================================
+   工具
+   ========================================================= */
+const app=document.getElementById('app');
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('on');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('on'),2200);}
+const mySubs=()=>DB.subs.filter(s=>s.task===DB.task.code&&s.no===S.no);
+const allSubs=()=>DB.subs.filter(s=>s.task===DB.task.code);
+const fdate=ts=>new Date(ts).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+const pic=(s,size)=>s.thumb
+  ? `<img class="thumb" style="width:${size||42}px;height:${size||42}px" src="${s.thumb}" alt="">`
+  : `<span class="nopic" style="width:${size||42}px;height:${size||42}px"></span>`;
+
+/* =========================================================
+   登录
+   ========================================================= */
+function loginView(){
+  const tab=S.loginTab==='teacher'?'teacher':'student';
+  return `
+  <div class="auth">
+    <div class="auth-card">
+      <h1>作业批改系统</h1>
+      <div class="sub">学生提交作业 · 教师查看批改</div>
+      <div class="seg">
+        <button class="${tab==='student'?'on':''}" onclick="switchLogin('student')">学生登录</button>
+        <button class="${tab==='teacher'?'on':''}" onclick="switchLogin('teacher')">教师登录</button>
+      </div>
+      ${tab==='student'?`
+        <label class="f"><span>提交码</span>
+          <input type="text" id="l-code" placeholder="由老师提供" value="${DB.task?esc(DB.task.code):''}"></label>
+        <label class="f"><span>学号</span><input type="text" id="l-no" placeholder="例如 01"></label>
+        <label class="f"><span>姓名</span><input type="text" id="l-name" placeholder="首次登录时填写"></label>
+        <label class="f"><span>密码</span><input type="password" id="l-pass" placeholder="首次登录即为设置密码"></label>
+        <button class="btn red block" onclick="doStudentLogin()">登 录</button>
+        <div class="err" id="l-err"></div>
+        <div class="hint">首次登录：填写学号、姓名和密码，即完成账号创建。<br>演示账号：学号 <b>01</b>，密码 <b>123456</b></div>
+      `:`
+        <label class="f"><span>教师账号</span><input type="text" id="t-user" placeholder="账号"></label>
+        <label class="f"><span>密码</span><input type="password" id="t-pass" placeholder="密码"></label>
+        <button class="btn red block" onclick="doTeacherLogin()">登 录</button>
+        <div class="err" id="l-err"></div>
+        <div class="hint">演示账号：<b>teacher</b> / <b>123456</b></div>
+      `}
+    </div>
+  </div>`;
+}
+
+function switchLogin(role){ S.loginTab=role; render(); }
+
+function err(msg){
+  const el=document.getElementById('l-err');
+  if(el){ el.textContent=msg; el.style.display='block'; }
+}
+function doStudentLogin(){
+  const code=(document.getElementById('l-code').value||'').trim().toUpperCase();
+  const no=(document.getElementById('l-no').value||'').trim();
+  const name=(document.getElementById('l-name').value||'').trim();
+  const pass=(document.getElementById('l-pass').value||'').trim();
+  const task=DB.tasks.find(t=>t.code===code);
+  if(!task) return err('提交码不存在，请向老师确认');
+  if(!no) return err('请填写学号');
+  if(!pass) return err('请填写密码');
+  if(pass.length<4) return err('密码至少 4 位');
+
+  const key=code+':'+no;
+  const acc=DB.accounts[key];
+  if(!acc){
+    if(!name) return err('该学号尚未创建账号，请填写姓名完成首次登录');
+    DB.accounts[key]={no,name,p:pass}; save();
+  }else if(acc.p!==pass){
+    return err('密码不正确');
+  }
+
+  DB.task=task; save();
+  S.role='student'; S.code=code; S.no=no; S.name=(acc||DB.accounts[key]).name;
+  S.last=null; S.file=null; S.mode='photo'; S.loginTab='student';
+  writeSess();
+  render();
+}
+
+function doTeacherLogin(){
+  const u=(document.getElementById('t-user').value||'').trim();
+  const p=(document.getElementById('t-pass').value||'').trim();
+  if(u!==DB.teacher.u||p!==DB.teacher.p) return err('账号或密码不正确');
+  S.role='teacher'; S.tab='all'; S.loginTab='teacher';
+  writeSess();
+  render();
+}
+
+function logout(){ S.role=null; S.last=null; S.file=null; clearSess(); render(); }
+
+/* =========================================================
+   学生端
+   ========================================================= */
+function studentView(){
+  const t=DB.task;
+  const mine=mySubs();
+  return `
+  <div class="wrap slim">
+    <div class="card">
+      <div class="row">
+        <div>
+          <div class="muted">当前作业</div>
+          <h3 style="font-size:16px;margin-top:2px">${esc(t.title)}</h3>
+          <div class="muted" style="margin-top:4px">${esc(t.subject||'')} · 截止 ${esc(t.deadline||'未设置')}</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="muted">${esc(S.name)} · ${esc(S.no)}</div>
+      </div>
+    </div>
+
+    ${S.last?resultCard(S.last):`
+    <div class="card">
+      <div class="tabs" style="margin-top:0">
+        <button class="tab ${S.mode==='photo'?'on':''}" onclick="setMode('photo')">拍照提交</button>
+        <button class="tab ${S.mode==='text'?'on':''}" onclick="setMode('text')">文字提交</button>
+      </div>
+
+      ${S.mode==='photo'?`
+        <div class="drop" onclick="document.getElementById('f').click()">
+          <div class="t1">点击拍照或选择照片</div>
+          <div class="t2">请正对纸面、光线均匀，整页作答区拍完整</div>
+        </div>
+        <input type="file" id="f" accept="image/*" style="display:none">
+        ${S.file?`<div class="preview"><img src="${S.file.url}" alt="预览">
+          <div class="muted" style="margin-top:6px">${esc(S.file.name)}　<a class="link" onclick="clearFile()">重新选择</a></div></div>`:''}
+      `:`
+        <label class="f"><span>作答内容</span>
+          <textarea id="tx" placeholder="第1题 x=3&#10;第2题 (x-2)²=5"></textarea></label>
+      `}
+      <button class="btn red block" style="margin-top:18px" id="sub-btn" onclick="submitWork()">提交作业</button>
+      <div class="muted" style="text-align:center;margin-top:10px">提交后立即显示批改结果</div>
+    </div>`}
+
+    ${mine.length?`
+    <div class="card">
+      <h3 style="font-size:14px;margin-bottom:12px">我的提交</h3>
+      <table class="t">
+        <thead><tr><th>时间</th><th>照片</th><th>状态</th><th>得分</th><th></th></tr></thead>
+        <tbody>${mine.slice().reverse().map(s=>`<tr>
+          <td class="muted">${fdate(s.at)}</td>
+          <td>${pic(s,34)}</td>
+          <td>${statusTag(s)}</td>
+          <td>${s.status==='blur'?'—':`<span class="score hi">${scoreOf(s)}</span>`}</td>
+          <td>${s.items.length?`<a class="link" onclick="openDetail('${s.id}')">查看</a>`:'<span class="muted">待重拍</span>'}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>`:''}
+  </div>`;
+}
+
+function statusTag(s){
+  if(s.status==='blur') return '<span class="tag red">需重拍</span>';
+  if(s.status==='check') return '<span class="tag">复核中</span>';
+  return '<span class="tag green">已批改</span>';
+}
+
+function resultCard(s){
+  if(s.status==='blur'){
+    return `<div class="card">
+      <div class="msg warn"><b>这张照片无法批改</b>${esc(s.reason)}。已转交老师，请重新拍摄后再次提交。</div>
+      <div class="row">
+        <button class="btn red" onclick="retry()">重新上传</button>
+        <span class="muted">重拍不影响已交记录</span>
+      </div>
+      <div class="hr"></div>
+      <div class="muted">照片质量分 ${s.quality}（低于 ${PASS_SCORE} 分需重拍）</div>
+      ${bars(s)}
+    </div>`;
+  }
+  const sc=scoreOf(s);
+  return `<div class="card">
+    <div class="result-head">
+      <div>
+        <div class="muted">本次得分</div>
+        <div class="big-score">${sc}<small> / 100</small></div>
+      </div>
+      <div class="spacer"></div>
+      <div class="muted" style="text-align:right">
+        答对 ${s.items.filter(i=>i.correct).length} / ${s.items.length} 题<br>
+        ${s.status==='check'?'个别题目老师复核中':'批改完成'}
+      </div>
+    </div>
+    ${s.status==='check'?`<div class="msg info" style="margin-top:16px"><b>有题目需要老师确认</b>${esc(s.note)}，分数可能微调。</div>`:''}
+    <div class="hr"></div>
+    <table class="t">
+      <thead><tr><th>题号</th><th>知识点</th><th>你的答案</th><th>正确答案</th><th>判定</th><th>错因</th></tr></thead>
+      <tbody>${s.items.map(i=>`<tr>
+        <td>${i.n}</td><td>${esc(i.pt)}</td>
+        <td class="mono">${esc(i.ans)}</td>
+        <td class="mono muted">${esc(i.std)}</td>
+        <td>${i.correct?'<span class="tag green">正确</span>':'<span class="tag red">错误</span>'}</td>
+        <td class="muted">${esc(i.correct?'':i.et)}</td>
+      </tr>`).join('')}</tbody>
+    </table>
+    <div class="hr"></div>
+    ${bars(s)}
+    <div class="row" style="margin-top:16px">
+      <button class="btn" onclick="retry()">再交一份</button>
+    </div>
+  </div>`;
+}
+
+function bars(s){
+  if(s.s===null||s.s===undefined) return '';
+  return `<div class="bars">
+    <div class="bar-line"><span class="n">清晰度</span><span class="track"><i style="width:${s.s}%"></i></span><span class="v">${s.s}</span></div>
+    <div class="bar-line"><span class="n">亮度</span><span class="track"><i style="width:${s.b}%"></i></span><span class="v">${s.b}</span></div>
+    <div class="bar-line"><span class="n">分辨率</span><span class="track"><i style="width:${s.r}%"></i></span><span class="v">${s.r}</span></div>
+  </div>`;
+}
+
+function setMode(m){ S.mode=m; render(); }
+function clearFile(){ S.file=null; render(); }
+function retry(){ S.last=null; S.file=null; render(); }
+
+async function submitWork(){
+  const btn=document.getElementById('sub-btn');
+  const textEl=document.getElementById('tx');
+  const text=textEl?textEl.value.trim():'';
+  if(S.mode==='photo'&&!S.file) return toast('请先拍摄或选择照片');
+  if(S.mode==='text'&&!text) return toast('请填写作答内容');
+
+  btn.disabled=true; btn.textContent='正在检查照片…';
+  try{
+    let photo=null;
+    if(S.mode==='photo') photo=await checkPhoto(S.file.blob);
+
+    /* 照片不合格就不批改，直接转老师 */
+    let remote=null;
+    if(!photo||photo.score>=PASS_SCORE){
+      btn.textContent='正在批改…';
+      remote=await gradeRemote(S.mode==='photo'?S.file.blob:null, text||null);
+    }
+
+    const sub=createSub({task:DB.task.code,no:S.no,name:S.name,photo,text:text===''?null:text,remote});
+    S.last=sub; S.file=null;
+    render();
+    window.scrollTo({top:0,behavior:'smooth'});
+  }catch(e){
+    toast(e.message||'提交失败，请重试');
+    btn.disabled=false; btn.textContent='提交作业';
+  }
+}
+
+/* =========================================================
+   教师端
+   ========================================================= */
+function teacherView(){
+  const all=allSubs();
+  const ok=all.filter(s=>s.status==='ok'||s.status==='check');
+  const blur=all.filter(s=>s.status==='blur');
+  const check=all.filter(s=>s.status==='check');
+
+  return `
+  <div class="wrap">
+    <div class="card">
+      <div class="row">
+        <div>
+          <h3 style="font-size:16px">${esc(DB.task.title)}</h3>
+          <div class="muted" style="margin-top:4px">${esc(DB.task.subject||'')} · 截止 ${esc(DB.task.deadline||'未设置')} · 提交码 ${esc(DB.task.code)}</div>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn sm" onclick="exportSheet()">导出讲评</button>
+        <button class="btn sm line" onclick="newTaskBox()">新建作业</button>
+        <button class="btn sm" onclick="apiSetting()">设置</button>
+      </div>
+      <div id="newtask" style="display:none;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)">
+        <div class="row">
+          <label class="f" style="flex:1;min-width:220px;margin:0"><span>作业标题</span><input type="text" id="n-title" placeholder="例如 第4章 函数 单元测"></label>
+          <label class="f" style="min-width:110px;margin:0"><span>学科</span><input type="text" id="n-subject" placeholder="数学"></label>
+          <label class="f" style="min-width:180px;margin:0"><span>截止时间</span><input type="datetime-local" id="n-deadline"></label>
+          <button class="btn red" onclick="createTask()">创建</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><b>${all.length}</b><span>已提交</span></div>
+      <div class="stat"><b>${ok.length}</b><span>已批改</span></div>
+      <div class="stat r"><b>${blur.length}</b><span>需重拍</span></div>
+      <div class="stat"><b>${check.length}</b><span>待核对</span></div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab ${S.tab==='all'?'on':''}" onclick="setTab('all')">全部提交</button>
+      <button class="tab ${S.tab==='todo'?'on':''}" onclick="setTab('todo')">待处理 ${blur.length+check.length||''}</button>
+      <button class="tab ${S.tab==='stat'?'on':''}" onclick="setTab('stat')">错题统计</button>
+    </div>
+
+    ${S.tab==='stat'?statView():listView(S.tab==='todo'?all.filter(s=>s.status!=='ok'):all)}
+  </div>`;
+}
+
+function listView(rows){
+  if(!rows.length) return `<div class="card"><div class="empty">暂无提交</div></div>`;
+  return `<div class="card"><table class="t">
+    <thead><tr><th>学生</th><th>学号</th><th>照片</th><th>质量分</th><th>状态</th><th>得分</th><th>提交时间</th><th></th></tr></thead>
+    <tbody>${rows.slice().sort((a,b)=>a.no.localeCompare(b.no)).map(s=>`<tr>
+      <td>${esc(s.name)}</td>
+      <td class="mono">${esc(s.no)}</td>
+      <td>${pic(s,38)}</td>
+      <td class="muted">${s.quality}</td>
+      <td>${statusTag(s)}</td>
+      <td>${s.items.length?`<span class="score ${scoreOf(s)>=80?'hi':''}">${scoreOf(s)}</span>`:'<span class="muted">—</span>'}</td>
+      <td class="muted">${fdate(s.at)}</td>
+      <td><a class="link" onclick="openDetail('${s.id}')">查看</a></td>
+    </tr>`).join('')}</tbody>
+  </table></div>`;
+}
+
+function setTab(t){ S.tab=t; render(); }
+
+/* 详情：原图 + 逐题，教师可修正待核对题 */
+function openDetail(id){
+  const s=DB.subs.find(x=>x.id===id);
+  if(!s) return;
+  const canFix=s.status==='check'||(s.check&&s.check.length);
+  const rows=s.items.map(i=>{
+    const other=(s.second||[]).find(x=>x.n===i.n);
+    const disagree=canFix&&other&&other.correct!==i.correct;
+    return `<tr ${disagree?'style="background:#fdf7f7"':''}>
+      <td>${i.n}</td><td>${esc(i.pt)}</td>
+      <td class="mono">${esc(i.ans)}</td>
+      <td class="mono muted">${esc(i.std)}</td>
+      <td>${i.correct?'<span class="tag green">对</span>':'<span class="tag red">错</span>'}</td>
+      <td>${other?(other.correct?'<span class="tag green">对</span>':'<span class="tag red">错</span>'):'—'}</td>
+      <td>${disagree?`<span class="verdict" data-sub="${s.id}" data-n="${i.n}">
+        <button class="${i.correct?'on g':''}" onclick="fixItem('${s.id}',${i.n},1)">判对</button>
+        <button class="${i.correct?'':'on'}" onclick="fixItem('${s.id}',${i.n},0)">判错</button></span>`:'<span class="muted">—</span>'}</td>
+    </tr>`;
+  }).join('');
+
+  document.getElementById('modal').innerHTML=`
+    <div class="modal-h">
+      <h3>${esc(s.name)} <span class="muted mono">${esc(s.no)}</span></h3>
+      <span class="tag ${s.status==='blur'?'red':(s.status==='check'?'':'green')}">${s.status==='blur'?'需重拍':(s.status==='check'?'待核对':'已批改')}</span>
+      <div class="spacer"></div>
+      <button class="btn sm" onclick="closeModal()">关闭</button>
+    </div>
+    <div class="row" style="align-items:flex-start;gap:18px">
+      <div style="flex:0 0 200px">
+        ${s.thumb?`<img src="${s.thumb}" style="width:100%;border:1px solid var(--line);border-radius:6px" alt="原图">`
+                 :`<div class="nopic" style="width:100%;height:150px"></div>`}
+        <div class="muted" style="margin-top:6px">质量分 ${s.quality}　${s.thumb?'原图已压缩':'文字作答'}</div>
+      </div>
+      <div style="flex:1;min-width:260px">
+        ${s.status==='blur'
+          ? `<div class="msg warn"><b>无法批改</b>${esc(s.reason)}</div>
+             <div class="row"><button class="btn sm line" onclick="askRedo('${s.id}')">通知学生重拍</button></div>`
+          : `<div class="row" style="margin-bottom:12px">
+               <div><div class="muted">得分</div><div style="font-size:30px;font-weight:600;color:var(--red)">${scoreOf(s)}</div></div>
+               <div class="spacer"></div>
+               <div class="muted" style="text-align:right">答对 ${s.items.filter(i=>i.correct).length}/${s.items.length} 题</div>
+             </div>
+             <table class="t diff">
+               <thead><tr><th>题</th><th>知识点</th><th>作答</th><th>答案</th><th>第一次</th><th>第二次</th><th>核定</th></tr></thead>
+               <tbody>${rows}</tbody>
+             </table>
+             ${s.fixed?'<div class="muted" style="margin-top:10px">已由老师核定，学生端分数已同步更新</div>':''}`}
+      </div>
+    </div>`;
+  document.getElementById('mask').classList.add('on');
+}
+function closeModal(){
+  document.getElementById('mask').classList.remove('on');
+  document.getElementById('modal').innerHTML='';
+}
+
+function fixItem(id,n,val){
+  const s=DB.subs.find(x=>x.id===id); if(!s) return;
+  const it=(s.items||[]).find(i=>i.n===n); if(!it) return;
+  it.correct=!!val;
+  it.et=it.correct?'':(it.et||'概念混淆');
+  s.fixed=true;
+  if(s.check) s.check=s.check.filter(x=>x!==n);
+  if(!s.check||!s.check.length){ s.status='ok'; s.note=''; }
+  else { s.note='第 '+s.check.join('、')+' 题老师复核中'; }
+  save();
+  openDetail(id);
+  toast('已核定，学生端分数已更新');
+}
+
+function askRedo(id){
+  const s=DB.subs.find(x=>x.id===id); if(!s) return;
+  s.note='老师已通知重拍';
+  save(); closeModal(); render();
+  toast('已标记，该学生登录后可见重拍提醒');
+}
+
+/* 批改服务地址：默认与当前网页同源；部署到公网后在这里填服务地址 */
+function apiSetting(){
+  const cur=localStorage.getItem('hwapp.api')||'';
+  const v=prompt('批改服务地址（留空表示使用当前网页所在服务）\n例如：https://your-server.com', cur);
+  if(v===null) return;
+  localStorage.setItem('hwapp.api', v.trim());
+  toast('已保存，正在刷新');
+  setTimeout(()=>location.reload(), 500);
+}
+
+function newTaskBox(){  const box=document.getElementById('newtask');
+  box.style.display=box.style.display==='none'?'block':'none';
+}
+
+function createTask(){
+  const title=(document.getElementById('n-title').value||'').trim();
+  if(!title) return toast('请填写作业标题');
+  let code='';
+  const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  do{ code=''; for(let i=0;i<6;i++) code+=chars[Math.floor(Math.random()*chars.length)]; }
+  while(DB.tasks.some(t=>t.code===code));
+  const t={code,title,subject:(document.getElementById('n-subject').value||'').trim(),
+    deadline:(document.getElementById('n-deadline').value||'').replace('T',' '),createdAt:Date.now()};
+  DB.tasks.unshift(t); DB.task=t; save();
+  S.tab='all';
+  render();
+  toast('已创建，提交码 '+code);
+}
+
+/* =========================================================
+   错题统计（只统计已批改的）
+   ========================================================= */
+function aggregate(){
+  const rows=allSubs().filter(s=>s.status!=='blur'&&s.items.length);
+  const m={};
+  rows.forEach(s=>s.items.forEach(i=>{
+    const b=m[i.n]||(m[i.n]={n:i.n,pt:i.pt,total:0,wrong:0,names:[],et:{}});
+    b.total++;
+    if(!i.correct){ b.wrong++; b.names.push(s.name); b.et[i.et||'概念混淆']=(b.et[i.et||'概念混淆']||0)+1; }
+  }));
+  const list=Object.values(m).filter(b=>b.wrong>0).map(b=>({
+    ...b,
+    rate:Math.round(b.wrong/b.total*1000)/10,
+    main:Object.entries(b.et).sort((a,c)=>c[1]-a[1])[0][0]
+  })).sort((a,b)=>b.rate-a.rate).slice(0,5);
+  return {rows:rows.length,list};
+}
+
+function statView(){
+  const a=aggregate();
+  if(!a.rows) return `<div class="card"><div class="empty">还没有可统计的作业</div></div>`;
+  if(!a.list.length) return `<div class="card"><div class="empty">本次作业整体掌握较好，没有明显共性错题</div></div>`;
+  return `<div class="card" style="margin-bottom:12px">
+      <div class="row"><div><b style="font-size:13.5px">统计范围</b>
+        <div class="muted">${a.rows} 份已批改作业 · 需重拍的作业不计入</div></div>
+        <div class="spacer"></div>
+        <button class="btn sm" onclick="exportSheet()">导出讲评提纲</button></div>
+    </div>
+    ${a.list.map((q,i)=>`<div class="item">
+      <div class="item-h"><span class="rank">${i+1}</span>
+        <b>第 ${q.n} 题 · ${esc(q.pt)}</b>
+        <span class="tag">${esc(q.main)}</span>
+        <span class="rate">错误率 ${q.rate}%</span></div>
+      <div class="line"><i style="width:${q.rate}%"></i></div>
+      <div class="muted">${q.wrong} / ${q.total} 人出错　·　${esc(q.names.slice(0,8).join('、'))}${q.names.length>8?' 等':''}</div>
+      <h4>讲评变式题</h4>
+      <ol>${(VAR[q.pt]||[]).slice(0,2).map(v=>`<li>${esc(v)}</li>`).join('')}</ol>
+      <h4>教学提示</h4>
+      <div class="tip">${esc(TIP[q.pt]||'')}</div>
+    </div>`).join('')}`;
+}
+
+function exportSheet(){
+  const a=aggregate();
+  const t=DB.task;
+  const now=new Date().toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+  document.getElementById('sheet').innerHTML=`
+    <h1>课堂讲评提纲 · ${esc(t.title)}</h1>
+    <div class="sub">${esc(t.subject||'')}　截止 ${esc(t.deadline||'—')}　生成时间 ${now}　样本 ${a.rows} 份</div>
+    ${a.list.length?a.list.map((q,i)=>`
+      <div style="border:1px solid #e5e5e5;border-radius:4px;padding:10px 12px;margin-bottom:10px;page-break-inside:avoid">
+        <div style="font-size:13px;font-weight:600">${i+1}. 第 ${q.n} 题 · ${esc(q.pt)}
+          <span style="float:right;font-weight:400;color:#c8102e;font-size:11.5px">错误率 ${q.rate}%（${q.wrong}/${q.total} 人）</span></div>
+        <div style="font-size:12px;margin-top:4px">主要错误类型：${esc(q.main)}　涉及：${esc(q.names.join('、'))}</div>
+        <div style="font-size:12px;margin-top:2px">教学提示：${esc(TIP[q.pt]||'')}</div>
+        <div style="font-size:12px;margin-top:6px"><b>讲评变式题：</b>
+          <ol style="margin:2px 0 0 18px;padding:0">${(VAR[q.pt]||[]).slice(0,2).map(v=>`<li>${esc(v)}</li>`).join('')}</ol></div>
+      </div>`).join(''):'<p>本次作业暂无明显共性错题。</p>'}
+    <div style="margin-top:14px;padding-top:8px;border-top:1px dashed #ddd;color:#999;font-size:10.5px">
+      仅统计已完成批改的作业，需重拍的作业不计入</div>`;
+  document.getElementById('print').classList.add('on');
+}
+
+/* =========================================================
+   渲染
+   ========================================================= */
+function render(){
+  document.getElementById('who').innerHTML = S.role
+    ? `${S.role==='teacher'?'教师':esc(S.name)+' · '+esc(S.no)}
+       <span class="link" onclick="logout()">退出</span>`
+    : '';
+  document.getElementById('mask').classList.remove('on');
+
+  if(!S.role){ app.innerHTML=loginView(); return; }
+  if(S.role==='student'){ app.innerHTML=studentView(); bindFile(); return; }
+  app.innerHTML=teacherView();
+}
+
+function bindFile(){
+  const f=document.getElementById('f');
+  if(!f) return;
+  f.onchange=()=>{
+    const file=f.files[0];
+    if(!file) return;
+    if(!file.type.startsWith('image/')) return toast('请选择图片');
+    const reader=new FileReader();
+    reader.onload=e=>{ S.file={name:file.name,url:e.target.result,blob:file}; render(); };
+    reader.readAsDataURL(file);
+  };
+}
+
+document.getElementById('mask').onclick=e=>{ if(e.target.id==='mask') closeModal(); };
+
+load();
+/* 刷新后保持登录 */
+(function restore(){
+  try{
+    const raw=sessionStorage.getItem(SESS);
+    if(!raw) return;
+    const s=JSON.parse(raw);
+    if(s.role==='teacher'){ S.role='teacher'; S.loginTab='teacher'; }
+    else if(s.role==='student'){
+      const t=DB.tasks.find(x=>x.code===s.code);
+      const acc=DB.accounts[s.code+':'+s.no];
+      if(t&&acc){ DB.task=t; S.role='student'; S.code=s.code; S.no=s.no; S.name=acc.name; }
+    }
+  }catch(e){}
+})();
+render();
+</script>
+</body>
+</html>

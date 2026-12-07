@@ -1,0 +1,29 @@
+.venv/
+__pycache__/
+*.pyc
+
+# 密钥与运行数据
+server/config.json
+server/data/
+/data/
+*.db
+.env
+
+# 隧道工具与令牌
+tools/cpolar/
+tools/cpolar_token.txt
+cf.log
+cf.out
+cf.err
+
+# 临时调试产物
+_gh*.txt
+_ghlogin.py
+_hosts*.ps1
+ghlogin.*
+
+*.log
+*.err
+
+_hosts*.txt
+_pat.txt

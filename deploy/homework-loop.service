@@ -1,0 +1,19 @@
+[Unit]
+Description=Homework Loop 班级作业批改系统
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/homework-loop
+Environment=OPEN_BROWSER=0
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+ExecStart=/opt/homework-loop/.venv/bin/python -m server.app
+Restart=always
+RestartSec=3
+StandardOutput=append:/var/log/homework-loop.log
+StandardError=append:/var/log/homework-loop.log
+
+[Install]
+WantedBy=multi-user.target

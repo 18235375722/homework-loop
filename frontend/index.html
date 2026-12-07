@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>班级作业拍照初批与弱点提炼工具</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark">批</div>
+      <div>作业初批 · 弱点提炼<small>拿不准的不硬批，退回教师</small></div>
+    </div>
+    <nav class="nav">
+      <a href="/" class="active">首页</a>
+      <a href="/student">学生端</a>
+      <a href="/teacher">教师端</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="hero">
+    <h1>拍一张作业，<em>几秒钟</em>看清全班错在哪</h1>
+    <p>照片质量前置拦截 → 双轮自动批改 → 可信度判定 → 教师复核放行 → 共性弱点提炼。
+       低可信度的作业绝不硬批，只把靠得住的结果用于班级统计和讲评材料。</p>
+  </section>
+
+  <section class="entry-grid">
+    <a class="entry student" href="/student">
+      <div class="icon">📷</div>
+      <h3>我是学生</h3>
+      <p>用老师给的提交码进入任务，拍照或粘贴文字作答。照片不清楚会当场提示重拍，成绩等老师统一发布后可见。</p>
+      <div class="row" style="margin-top:auto">
+        <span class="tag blue">提交作业</span>
+        <span class="tag">查看成绩</span>
+      </div>
+    </a>
+    <a class="entry teacher" href="/teacher">
+      <div class="icon">🗂️</div>
+      <h3>我是老师</h3>
+      <p>创建作业任务、批量代传照片、逐题复核低可信度项、一键释放成绩，并导出可打印的讲评提纲。</p>
+      <div class="row" style="margin-top:auto">
+        <span class="tag green">复核放行</span>
+        <span class="tag">导出讲评</span>
+      </div>
+    </a>
+  </section>
+
+  <section class="card" style="margin-top:22px">
+    <h3 style="font-size:15px;margin-bottom:6px">四步闭环</h3>
+    <p class="muted" style="margin:0">每一份作业都会落在下面四个格子之一，状态始终可追溯。</p>
+    <div class="flow">
+      <div class="flow-step"><b>STEP 1 提交</b><span>学生拍照 / 文字作答，教师也可批量代传</span></div>
+      <div class="flow-step"><b>STEP 2 质检</b><span>质量分 &lt; 阈值当场提示重拍，不进批改队列</span></div>
+      <div class="flow-step"><b>STEP 3 双批</b><span>两次独立批改，逐题比对对错是否一致</span></div>
+      <div class="flow-step"><b>STEP 4 复核</b><span>教师改完矛盾题 → 释放 → 统计与讲评</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3 style="font-size:15px;margin-bottom:10px">三条硬规则</h3>
+    <div class="row" style="align-items:flex-start;gap:22px">
+      <div style="flex:1;min-width:220px">
+        <span class="tag amber">拿不准就退回</span>
+        <p class="muted" style="margin:6px 0 0">两次批改对错不一致，或照片质量不达标，一律不直接出结果，转教师人工判定。</p>
+      </div>
+      <div style="flex:1;min-width:220px">
+        <span class="tag green">只统计靠得住的</span>
+        <p class="muted" style="margin:6px 0 0">班级弱点分析只纳入「直接通过 + 已释放」的作业，被人工改过的不参与统计。</p>
+      </div>
+      <div style="flex:1;min-width:220px">
+        <span class="tag blue">成绩不即时放开</span>
+        <p class="muted" style="margin:6px 0 0">学生提交后看不到分数，教师复核完统一点「释放结果」才可见。</p>
+      </div>
+    </div>
+  </section>
+
+  <p class="muted" style="text-align:center;margin-top:26px">
+    原型环境 · 质量检查与批改接口默认使用模拟实现，可在 <span class="mono">backend/services/quality.py</span> 与 <span class="mono">grading.py</span> 中替换为真实服务
+  </p>
+
+</main>
+</body>
+</html>

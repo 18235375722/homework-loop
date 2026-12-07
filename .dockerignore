@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+server/data/
+server/config.json
+tools/cpolar/
+tools/cpolar_token.txt
+*.log
+*.err
+homework-loop-*.zip
+原型预览.html
+作业初批网站.html
+作业批改系统.html

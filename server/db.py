@@ -1,0 +1,453 @@
+"""SQLite 数据层：账号、作业任务、提交、逐题结果。
+
+所有人共用一个数据库文件 server/data/app.db，
+老师建账号后，学生在任何设备登录看到的都是同一份数据。
+"""
+import hashlib
+import secrets
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+DATA = Path(__file__).resolve().parent / "data"
+DATA.mkdir(exist_ok=True)
+UPLOADS = DATA / "uploads"
+UPLOADS.mkdir(exist_ok=True)
+DB_PATH = DATA / "app.db"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  role TEXT NOT NULL,              -- teacher / student
+  username TEXT NOT NULL UNIQUE,   -- 教师账号名 / 学生学号
+  name TEXT NOT NULL,
+  pwd TEXT NOT NULL,
+  created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions(
+  token TEXT PRIMARY KEY,
+  uid INTEGER NOT NULL,
+  created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tasks(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  subject TEXT DEFAULT '',
+  deadline TEXT DEFAULT '',
+  answer_text TEXT DEFAULT '',     -- 老师填的参考答案，可空（空则由模型自行解题）
+  answer_image TEXT DEFAULT '',    -- 答案照片文件名，可空
+  active INTEGER DEFAULT 1,
+  created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS subs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL,
+  uid INTEGER NOT NULL,
+  no TEXT NOT NULL,
+  name TEXT NOT NULL,
+  photo TEXT DEFAULT '',
+  quality INTEGER DEFAULT 100,
+  issues TEXT DEFAULT '',
+  status TEXT DEFAULT 'ok',        -- ok / blur / check / error
+  score INTEGER DEFAULT 0,
+  note TEXT DEFAULT '',
+  summary TEXT DEFAULT '',
+  at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS items(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sub_id INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  no TEXT DEFAULT '',
+  point TEXT DEFAULT '',
+  answer TEXT DEFAULT '',
+  correct_answer TEXT DEFAULT '',
+  correct INTEGER DEFAULT 0,
+  error_type TEXT DEFAULT '',
+  conf REAL DEFAULT 1,
+  fixed INTEGER DEFAULT 0,
+  need_review INTEGER DEFAULT 0,   -- 两个模型结论不一致，必须老师看一眼
+  changed INTEGER DEFAULT 0        -- 老师改判过：用来统计 AI 的真实准确率
+);
+CREATE INDEX IF NOT EXISTS idx_items_sub ON items(sub_id);
+CREATE INDEX IF NOT EXISTS idx_subs_task ON subs(task_id);
+"""
+
+
+def now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def hash_pwd(pwd: str) -> str:
+    return hashlib.sha256(("hw-salt:" + pwd).encode()).hexdigest()
+
+
+def conn():
+    c = sqlite3.connect(DB_PATH, timeout=10)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def init():
+    c = conn()
+    c.executescript(SCHEMA)
+    # 老库补字段：讲评提纲缓存
+    cols = [r[1] for r in c.execute("PRAGMA table_info(tasks)")]
+    if "handout_html" not in cols:
+        c.execute("ALTER TABLE tasks ADD COLUMN handout_html TEXT DEFAULT ''")
+        c.execute("ALTER TABLE tasks ADD COLUMN handout_n INTEGER DEFAULT -1")
+    # 老库补字段：逐题解析
+    icols = [r[1] for r in c.execute("PRAGMA table_info(items)")]
+    if "analysis" not in icols:
+        c.execute("ALTER TABLE items ADD COLUMN analysis TEXT DEFAULT ''")
+    if "need_review" not in icols:
+        c.execute("ALTER TABLE items ADD COLUMN need_review INTEGER DEFAULT 0")
+    if "changed" not in icols:
+        c.execute("ALTER TABLE items ADD COLUMN changed INTEGER DEFAULT 0")
+    if not c.execute("SELECT 1 FROM users WHERE role='teacher'").fetchone():
+        c.execute(
+            "INSERT INTO users(role,username,name,pwd,created) VALUES('teacher','teacher','班主任',?,?)",
+            (hash_pwd("123456"), now()),
+        )
+    # 上次进程被直接关掉时，可能留下卡在「批改中」的记录；启动时统一收尾，
+    # 否则页面会一直显示批改中。
+    c.execute("UPDATE subs SET status='error', note='批改被中断，请重新提交' WHERE status='grading'")
+    c.commit()
+    c.close()
+
+
+def get_handout(task_id: int):
+    c = conn()
+    row = c.execute("SELECT handout_html,handout_n FROM tasks WHERE id=?", (task_id,)).fetchone()
+    c.close()
+    return (row["handout_html"], row["handout_n"]) if row else ("", -1)
+
+
+def set_handout(task_id: int, html_text: str, n: int):
+    c = conn()
+    c.execute("UPDATE tasks SET handout_html=?,handout_n=? WHERE id=?", (html_text, n, task_id))
+    c.commit()
+    c.close()
+
+
+def create_session(uid: int) -> str:
+    token = secrets.token_hex(16)
+    c = conn()
+    c.execute("INSERT INTO sessions(token,uid,created) VALUES(?,?,?)", (token, uid, now()))
+    c.commit()
+    c.close()
+    return token
+
+
+def user_by_session(token: str):
+    if not token:
+        return None
+    c = conn()
+    row = c.execute(
+        "SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=?", (token,)
+    ).fetchone()
+    c.close()
+    return dict(row) if row else None
+
+
+def drop_session(token: str):
+    c = conn()
+    c.execute("DELETE FROM sessions WHERE token=?", (token,))
+    c.commit()
+    c.close()
+
+
+def login(username: str, pwd: str, role: str):
+    c = conn()
+    row = c.execute(
+        "SELECT * FROM users WHERE username=? AND role=?", (username.strip(), role)
+    ).fetchone()
+    if row and row["pwd"] == hash_pwd(pwd):
+        c.close()
+        return dict(row)
+    c.close()
+    return None
+
+
+def all_tasks():
+    """全部作业，新的在前。学生端要能自己挑交哪一份，不再只有最近一份。"""
+    c = conn()
+    rows = c.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall()
+    c.close()
+    return [dict(r) for r in rows]
+
+
+def active_task():
+    c = conn()
+    row = c.execute("SELECT * FROM tasks ORDER BY id DESC LIMIT 1").fetchone()
+    c.close()
+    return dict(row) if row else None
+
+
+def task_by_id(tid: int):
+    c = conn()
+    row = c.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
+    c.close()
+    return dict(row) if row else None
+
+
+def task_by_code(code: str):
+    c = conn()
+    row = c.execute("SELECT * FROM tasks WHERE code=?", (code.strip().upper(),)).fetchone()
+    c.close()
+    return dict(row) if row else None
+
+
+def new_code() -> str:
+    chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    c = conn()
+    while True:
+        code = "".join(secrets.choice(chars) for _ in range(6))
+        if not c.execute("SELECT 1 FROM tasks WHERE code=?", (code,)).fetchone():
+            c.close()
+            return code
+
+
+def add_task(title, subject, deadline, answer_text, answer_image) -> int:
+    code = new_code()
+    c = conn()
+    cur = c.execute(
+        "INSERT INTO tasks(code,title,subject,deadline,answer_text,answer_image,created)"
+        " VALUES(?,?,?,?,?,?,?)",
+        (code, title, subject, deadline, answer_text, answer_image, now()),
+    )
+    c.commit()
+    tid = cur.lastrowid
+    c.close()
+    return tid
+
+
+def add_user(role, username, name, pwd) -> tuple[bool, str]:
+    c = conn()
+    exists = c.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone()
+    if exists:
+        c.close()
+        return False, "账号已存在"
+    c.execute(
+        "INSERT INTO users(role,username,name,pwd,created) VALUES(?,?,?,?,?)",
+        (role, username, name, hash_pwd(pwd), now()),
+    )
+    c.commit()
+    c.close()
+    return True, ""
+
+
+def change_pwd(uid, old, new) -> bool:
+    """本人改密码：先核对原密码。"""
+    c = conn()
+    row = c.execute("SELECT pwd FROM users WHERE id=?", (uid,)).fetchone()
+    if not row or row["pwd"] != hash_pwd(old):
+        c.close()
+        return False
+    c.execute("UPDATE users SET pwd=? WHERE id=?", (hash_pwd(new), uid))
+    c.commit()
+    c.close()
+    return True
+
+
+def reset_pwd(username, pwd) -> bool:
+    c = conn()
+    cur = c.execute("UPDATE users SET pwd=? WHERE username=?", (hash_pwd(pwd), username))
+    c.commit()
+    ok = cur.rowcount > 0
+    c.close()
+    return ok
+
+
+def add_sub(task_id, uid, no, name, photo, quality, issues) -> int:
+    c = conn()
+    cur = c.execute(
+        "INSERT INTO subs(task_id,uid,no,name,photo,quality,issues,at) VALUES(?,?,?,?,?,?,?,?)",
+        (task_id, uid, no, name, photo, quality, issues, now()),
+    )
+    c.commit()
+    sid = cur.lastrowid
+    c.close()
+    return sid
+
+
+def set_sub_result(sid, status, score, note, summary):
+    c = conn()
+    c.execute(
+        "UPDATE subs SET status=?,score=?,note=?,summary=? WHERE id=?",
+        (status, score, note, summary, sid),
+    )
+    c.commit()
+    c.close()
+
+
+def add_items(sid, items):
+    c = conn()
+    for i, it in enumerate(items, 1):
+        c.execute(
+            "INSERT INTO items(sub_id,seq,no,point,answer,correct_answer,correct,error_type,conf,analysis,need_review)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                sid, i, str(it.get("no", i)), it.get("point", ""), it.get("answer", ""),
+                it.get("correct_answer", ""), 1 if it.get("correct") else 0,
+                it.get("error_type", ""), float(it.get("confidence", 1) or 0),
+                it.get("analysis", ""), 1 if it.get("need_review") else 0,
+            ),
+        )
+    c.commit()
+    c.close()
+
+
+def del_sub(sid):
+    """老师删掉一份提交：逐题结果一起删，讲评缓存作废。
+    剩下几次的「第几版」是按现存记录重新数的，删完自动变成 1、2、3。"""
+    c = conn()
+    row = c.execute("SELECT task_id FROM subs WHERE id=?", (sid,)).fetchone()
+    if not row:
+        c.close()
+        return False
+    tid = row["task_id"]
+    c.execute("DELETE FROM items WHERE sub_id=?", (sid,))
+    c.execute("DELETE FROM subs WHERE id=?", (sid,))
+    c.execute("UPDATE tasks SET handout_html='', handout_n=-1 WHERE id=?", (tid,))
+    c.commit()
+    c.close()
+    return True
+
+
+def sub_detail(sid):
+    c = conn()
+    s = c.execute("SELECT * FROM subs WHERE id=?", (sid,)).fetchone()
+    if not s:
+        c.close()
+        return None
+    items = c.execute("SELECT * FROM items WHERE sub_id=? ORDER BY seq", (sid,)).fetchall()
+    c.close()
+    d = dict(s)
+    d["items"] = [dict(i) for i in items]
+    return d
+
+
+def fix_item(item_id, correct: bool):
+    """老师改判一道题。changed=1 记下「AI 判错了」——这是最硬的准确率数据。"""
+    c = conn()
+    row = c.execute("SELECT sub_id, correct FROM items WHERE id=?", (item_id,)).fetchone()
+    if not row:
+        c.close()
+        return None
+    new = 1 if correct else 0
+    moved = 1 if int(row["correct"]) != new else 0
+    c.execute(
+        "UPDATE items SET correct=?, fixed=1, need_review=0,"
+        " changed=CASE WHEN changed=1 THEN 1 ELSE ? END WHERE id=?",
+        (new, moved, item_id),
+    )
+    c.commit()
+    sid = row["sub_id"]
+    c.close()
+    refresh_sub(sid)
+    return sid
+
+
+def del_item(item_id):
+    """老师删掉一道题（多半是照片边缘残缺、模型自己补出来的）。返回所属提交 id。"""
+    c = conn()
+    row = c.execute("SELECT sub_id FROM items WHERE id=?", (item_id,)).fetchone()
+    if not row:
+        c.close()
+        return None
+    c.execute("DELETE FROM items WHERE id=?", (item_id,))
+    c.commit()
+    sid = row["sub_id"]
+    c.close()
+    refresh_sub(sid)
+    return sid
+
+
+def refresh_sub(sid):
+    """按逐题结果重算分数；低置信 / 两模型打架的题决定是否仍在待核对。"""
+    c = conn()
+    items = c.execute("SELECT correct,conf,fixed,need_review FROM items WHERE sub_id=?", (sid,)).fetchall()
+    if not items:
+        c.close()
+        return
+    total = len(items)
+    right = sum(1 for i in items if i["correct"])
+    score = round(right / total * 100)
+    pending = [i for i in items if (i["conf"] < 0.55 or i["need_review"]) and not i["fixed"]]
+    status = "check" if pending else "ok"
+    left = [i for i in items if i["conf"] < 0.55]
+    note = f"第 {len(left)} 题字迹不清，老师已核定" if left and not pending else (
+        f"有 {len(pending)} 题待老师确认" if pending else ""
+    )
+    c.execute("UPDATE subs SET status=?, score=?, note=? WHERE id=?", (status, score, note, sid))
+    c.commit()
+    c.close()
+
+
+def ai_stats():
+    """给参赛材料用的准确率口径：AI 初判了多少题、老师改了几题、还有几题待确认。"""
+    c = conn()
+    total = c.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+    fixed = c.execute("SELECT COUNT(*) FROM items WHERE fixed=1").fetchone()[0]
+    changed = c.execute("SELECT COUNT(*) FROM items WHERE changed=1").fetchone()[0]
+    pending = c.execute("SELECT COUNT(*) FROM items WHERE need_review=1 AND fixed=0").fetchone()[0]
+    subs = c.execute("SELECT COUNT(*) FROM subs").fetchone()[0]
+    ok = c.execute("SELECT COUNT(*) FROM subs WHERE status IN ('ok','check')").fetchone()[0]
+    c.close()
+    return {
+        "items": total,
+        "reviewed": fixed,
+        "changed": changed,
+        "pending": pending,
+        "subs": subs,
+        "graded": ok,
+        # 老师看过的题里，AI 判断被推翻的比例
+        "change_rate": round(changed / fixed * 100, 1) if fixed else 0.0,
+    }
+
+
+def _with_attempt(rows):
+    """给同一份作业的多次提交编号：第1次、第2次……（按提交先后）。"""
+    seen = {}
+    out = []
+    for r in sorted(rows, key=lambda x: x["id"]):
+        n = seen.get((r["task_id"], r["uid"]), 0) + 1
+        seen[(r["task_id"], r["uid"])] = n
+        d = dict(r)
+        d["attempt"] = n
+        out.append(d)
+    return out
+
+
+def list_subs(task_id):
+    c = conn()
+    rows = c.execute(
+        "SELECT * FROM subs WHERE task_id=? ORDER BY no", (task_id,)
+    ).fetchall()
+    c.close()
+    return sorted(_with_attempt(rows), key=lambda r: (r["no"], r["attempt"]))
+
+
+def my_subs(task_id, uid):
+    c = conn()
+    rows = c.execute(
+        "SELECT * FROM subs WHERE task_id=? AND uid=? ORDER BY id", (task_id, uid)
+    ).fetchall()
+    c.close()
+    return list(reversed(_with_attempt(rows)))      # 最新的排最前
+
+
+def students():
+    c = conn()
+    rows = c.execute("SELECT * FROM users WHERE role='student' ORDER BY username").fetchall()
+    c.close()
+    return [dict(r) for r in rows]
+
+
+def set_note(sid, note):
+    c = conn()
+    c.execute("UPDATE subs SET note=? WHERE id=?", (note, sid))
+    c.commit()
+    c.close()

@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>班级作业拍照初批与弱点提炼工具 · 原型演示</title>
+<style>
+:root{
+  --ink:#1b2130;--ink-2:#4b5567;--ink-3:#8892a6;--line:#e4e8f2;--bg:#f5f7fb;--card:#fff;
+  --primary:#2f5bea;--primary-soft:#eaf0ff;--mint:#0fa678;--mint-soft:#e6f7f1;
+  --warn:#e8850c;--warn-soft:#fff4e2;--danger:#dd3f45;--danger-soft:#fdeced;
+  --shadow:0 1px 2px rgba(21,35,70,.05),0 8px 24px rgba(21,35,70,.06);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);line-height:1.6;font-size:14px;
+  font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4{margin:0;font-weight:700;letter-spacing:.2px}
+a{color:var(--primary);text-decoration:none}
+.topbar{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.9);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.topbar-inner{max-width:1180px;margin:0 auto;padding:12px 22px;display:flex;align-items:center;gap:14px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:800;font-size:15px}
+.brand-mark{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#2f5bea,#6d8cff);color:#fff;display:grid;place-items:center;font-size:15px}
+.brand small{display:block;font-weight:500;font-size:11px;color:var(--ink-3);letter-spacing:0}
+.nav{margin-left:auto;display:flex;gap:6px}
+.nav button{padding:6px 13px;border-radius:999px;border:0;background:transparent;color:var(--ink-2);font-size:13px;cursor:pointer;font-family:inherit}
+.nav button:hover{background:var(--primary-soft);color:var(--primary)}
+.nav button.active{background:var(--primary);color:#fff}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 22px 80px}
+.wrap.narrow{max-width:820px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:20px 22px}
+.card+.card{margin-top:16px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.spacer{flex:1}
+.muted{color:var(--ink-3);font-size:12.5px}
+.mono{font-family:ui-monospace,Consolas,monospace}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 16px;border-radius:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .15s;white-space:nowrap}
+.btn:hover{border-color:#c9d3ea;background:#fbfcff}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.primary:hover{background:#2449c9}
+.btn.soft{background:var(--primary-soft);border-color:transparent;color:var(--primary)}
+.btn.sm{padding:5px 11px;font-size:12.5px;border-radius:8px}
+.btn.gh{color:var(--danger);border-color:#f3cfd1}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.tag{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;background:#eef1f7;color:var(--ink-2);white-space:nowrap}
+.tag.green{background:var(--mint-soft);color:var(--mint)}
+.tag.amber{background:var(--warn-soft);color:var(--warn)}
+.tag.red{background:var(--danger-soft);color:var(--danger)}
+.tag.blue{background:var(--primary-soft);color:var(--primary)}
+label.field{display:block;margin-bottom:12px}
+label.field>span{display:block;font-size:12.5px;color:var(--ink-2);margin-bottom:5px;font-weight:600}
+input[type=text]{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font-size:13.5px;font-family:inherit;background:#fbfcff;color:var(--ink)}
+input[type=text]:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-soft);background:#fff}
+.hero{padding:46px 0 26px;text-align:center}
+.hero h1{font-size:31px;line-height:1.32}
+.hero h1 em{font-style:normal;color:var(--primary)}
+.hero p{color:var(--ink-2);max-width:640px;margin:14px auto 0;font-size:14.5px}
+.entry-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:28px}
+.entry{background:#fff;border:1px solid var(--line);border-radius:18px;padding:24px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:10px;cursor:pointer;transition:all .18s;text-align:left}
+.entry:hover{transform:translateY(-3px);box-shadow:0 18px 36px rgba(21,35,70,.1)}
+.entry .icon{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:22px;background:var(--primary-soft)}
+.entry.teacher .icon{background:var(--mint-soft)}
+.entry h3{font-size:18px}
+.entry p{color:var(--ink-2);font-size:13px;margin:0}
+.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+.flow-step{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px}
+.flow-step b{display:block;font-size:12px;color:var(--primary);margin-bottom:4px}
+.flow-step span{font-size:12.5px;color:var(--ink-2)}
+.steps{display:flex;margin-bottom:18px}
+.step{flex:1;display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-3)}
+.step::after{content:"";flex:1;height:1px;background:var(--line);margin:0 8px}
+.step:last-child::after{display:none}
+.step i{width:22px;height:22px;border-radius:50%;background:#eef1f7;color:var(--ink-3);display:grid;place-items:center;font-style:normal;font-size:11.5px;font-weight:700}
+.step.on{color:var(--primary);font-weight:700}
+.step.on i{background:var(--primary);color:#fff}
+.step.done i{background:var(--mint);color:#fff}
+.dropzone{border:1.6px dashed #c6d2ee;border-radius:14px;background:#fbfcff;padding:26px 20px;text-align:center;transition:all .15s}
+.dropzone:hover{border-color:var(--primary);background:var(--primary-soft)}
+.dropzone .big{font-size:26px;margin-bottom:6px}
+.samples{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+.sample{border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff;cursor:pointer;font-size:12.5px;text-align:center;font-family:inherit;color:var(--ink-2)}
+.sample:hover{border-color:var(--primary);color:var(--primary)}
+.sample b{display:block;font-size:13px;color:var(--ink);margin-bottom:2px}
+.shot-ph{position:relative;border-radius:10px;border:1px solid var(--line);overflow:hidden;
+  background:repeating-linear-gradient(to bottom,#fff 0 9px,#e9eef8 9px 10px);display:grid;place-items:center;color:#b5c0d6;font-size:11px}
+.shot-ph span{background:rgba(255,255,255,.85);padding:1px 6px;border-radius:4px}
+.shot-ph.tilt{transform:rotate(-4deg)}
+.gauge{width:96px;height:96px;border-radius:50%;display:grid;place-items:center;flex:none}
+.gauge .inner{width:78px;height:78px;border-radius:50%;background:#fff;display:grid;place-items:center}
+.gauge .num{font-size:24px;font-weight:800}
+.gauge .lbl{font-size:10px;color:var(--ink-3)}
+.issue-list{margin:8px 0 0;padding-left:18px;color:var(--ink-2);font-size:13px}
+.issue-list li{margin-bottom:3px}
+.banner{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:12px;font-size:13.5px;margin-bottom:14px}
+.banner .b-icon{font-size:18px;line-height:1.2}
+.banner.ok{background:var(--mint-soft);color:#0b7a58}
+.banner.warn{background:var(--warn-soft);color:#97590a}
+.banner.bad{background:var(--danger-soft);color:#a9272c}
+.banner.info{background:var(--primary-soft);color:#2044b5}
+.code-chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;background:var(--primary-soft);color:var(--primary);border-radius:10px;font-weight:800;letter-spacing:1.5px;font-size:15px}
+.stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
+.stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+.stat b{display:block;font-size:22px;line-height:1.2}
+.stat span{font-size:12px;color:var(--ink-3)}
+.stat.green b{color:var(--mint)}.stat.amber b{color:var(--warn)}.stat.red b{color:var(--danger)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px;flex-wrap:wrap}
+.tab{padding:9px 15px;font-size:13.5px;font-weight:600;color:var(--ink-2);border:0;border-bottom:2px solid transparent;background:none;cursor:pointer;font-family:inherit}
+.tab:hover{color:var(--primary)}
+.tab.active{color:var(--primary);border-bottom-color:var(--primary)}
+.tab .cnt{display:inline-block;min-width:18px;padding:0 5px;margin-left:5px;background:#eef1f7;color:var(--ink-2);border-radius:999px;font-size:11px;text-align:center}
+.tab.active .cnt{background:var(--primary);color:#fff}
+table.list{width:100%;border-collapse:collapse;font-size:13px}
+table.list th{text-align:left;font-size:11.5px;color:var(--ink-3);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+table.list td{padding:10px;border-bottom:1px solid #f1f4fa;vertical-align:middle}
+table.list tr:hover td{background:#fbfcff}
+.thumb{width:44px;height:44px;border-radius:8px;border:1px solid var(--line);overflow:hidden;background:repeating-linear-gradient(to bottom,#fff 0 4px,#e9eef8 4px 5px)}
+.avatar{width:28px;height:28px;border-radius:50%;background:var(--primary-soft);color:var(--primary);display:inline-grid;place-items:center;font-size:12px;font-weight:700;vertical-align:middle}
+.review-card{border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:14px;background:#fff}
+.review-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.review-body{display:grid;grid-template-columns:180px 1fr;gap:18px;margin-top:14px}
+.review-body .shot{width:100%;height:150px}
+.diff-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.diff-table th{text-align:left;color:var(--ink-3);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line)}
+.diff-table td{padding:7px 8px;border-bottom:1px solid #f1f4fa}
+.verdict{display:inline-flex;gap:4px}
+.verdict button{padding:3px 10px;border-radius:7px;border:1px solid var(--line);background:#fff;font-size:12px;cursor:pointer;font-family:inherit;color:var(--ink-2)}
+.verdict button.on.ok{background:var(--mint);border-color:var(--mint);color:#fff}
+.verdict button.on.no{background:var(--danger);border-color:var(--danger);color:#fff}
+.review-actions{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap}
+.weak{border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:14px;background:#fff}
+.weak-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rank-badge{width:26px;height:26px;border-radius:8px;background:var(--primary);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:800;flex:none}
+.bar{height:7px;border-radius:999px;background:#eef1f7;overflow:hidden;margin:10px 0 6px}
+.bar>i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#2f5bea,#7c9bff)}
+.bar>i.hot{background:linear-gradient(90deg,#e8850c,#f5b04a)}
+.weak h4{font-size:12.5px;color:var(--ink-2);margin:12px 0 4px}
+.weak ol{margin:4px 0 0 18px;padding:0;font-size:13px}
+.weak ol li{margin-bottom:3px}
+.hint-box{background:#f7f9ff;border-left:3px solid var(--primary);padding:8px 12px;border-radius:0 8px 8px 0;font-size:13px;color:var(--ink-2)}
+.empty{text-align:center;padding:44px 20px;color:var(--ink-3)}
+.empty .big{font-size:30px;margin-bottom:8px}
+#toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,20px);background:#1b2130;color:#fff;padding:10px 18px;border-radius:999px;font-size:13px;opacity:0;pointer-events:none;transition:all .22s;z-index:999}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#print-layer{position:fixed;inset:0;background:rgba(18,26,45,.55);z-index:300;display:none;overflow:auto;padding:26px}
+#print-layer.show{display:block}
+.print-sheet{background:#fff;max-width:780px;margin:0 auto;padding:34px 38px;border-radius:6px;font-size:13px}
+.print-bar{max-width:780px;margin:0 auto 12px;display:flex;justify-content:flex-end;gap:8px}
+@media (max-width:860px){
+  .entry-grid,.flow,.stat-grid,.samples{grid-template-columns:1fr 1fr}
+  .review-body{grid-template-columns:1fr}
+  .hero h1{font-size:23px}
+}
+@media print{
+  body{background:#fff}
+  body.printing #app,body.printing .topbar,body.printing .print-bar{display:none!important}
+  body.printing #print-layer{position:static;background:#fff;padding:0;display:block;overflow:visible}
+  body.printing .print-sheet{max-width:none;padding:0;border-radius:0}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark">批</div>
+      <div>作业初批 · 弱点提炼<small>原型演示 · 数据为模拟</small></div>
+    </div>
+    <nav class="nav">
+      <button data-go="intro">产品说明</button>
+      <button data-go="student">学生端</button>
+      <button data-go="teacher">教师端</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap" id="app"></main>
+
+<div id="toast"></div>
+<div id="print-layer">
+  <div class="print-bar">
+    <button class="btn sm" onclick="document.getElementById('print-layer').classList.remove('show');document.body.classList.remove('printing')">关闭</button>
+    <button class="btn sm primary" onclick="window.print()">打印 / 存为 PDF</button>
+  </div>
+  <div class="print-sheet" id="print-sheet"></div>
+</div>
+
+<script>
+/* =========================================================
+   模拟数据与"伪后端"：全部在前端内存里跑，逻辑与 FastAPI 版一致
+   ========================================================= */
+const THRESHOLD = 60;
+
+const BANK = [
+  {qno:1,point:'方程概念辨析',err:'概念混淆',right:'x=3',wrongs:['x=-3','无解']},
+  {qno:2,point:'配方法步骤',err:'步骤缺失',right:'(x-2)²=5',wrongs:['x²-4x=1','(x-4)²=5']},
+  {qno:3,point:'符号运算',err:'计算失误',right:'x₁=5, x₂=-1',wrongs:['x₁=5, x₂=1','x₁=-5, x₂=-1']},
+  {qno:4,point:'应用题建模',err:'审题偏差',right:'20%',wrongs:['25%','18%']},
+  {qno:5,point:'分式化简',err:'计算失误',right:'1/(x+2)',wrongs:['1/(x-2)','x+2']},
+  {qno:6,point:'函数图像平移',err:'概念混淆',right:'向右平移2个单位',wrongs:['向左平移2个单位','向上平移2个单位']},
+  {qno:7,point:'含参分类讨论',err:'步骤缺失',right:'k>0 或 k=-1',wrongs:['k>0','k≥0']},
+  {qno:8,point:'实际情境取值',err:'审题偏差',right:'6 米',wrongs:['5 米','8 米']},
+];
+
+const VARIANT = {
+  '方程概念辨析':['判断：若 x=2 是方程 x²+mx-6=0 的解，则 m=____，并说明理由。','下列各式中，哪些是一元二次方程？①x²+1=0 ②2x+1=0 ③x²+2xy=0 ④1/x²=1'],
+  '配方法步骤':['用配方法解 x²-6x+5=0，写出配方后的等价形式。','把 2x²-8x+3 化成 a(x-h)²+k 的形式，并写出 h、k。'],
+  '符号运算':['解方程 3(x-2)²=12，注意两根的符号。','解方程 x²-4x-5=0，并检验两根之和与两根之积。'],
+  '应用题建模':['某商品原价 200 元，连续两次降价相同百分率后为 128 元，求每次降价的百分率。','长方形周长 36m、面积 80m²，求长和宽，并说明取值取舍的依据。'],
+  '分式化简':['化简 (x²-4)/(x²+4x+4)，并写出取值限制。','化简 1/(x-1) - 1/(x+1)，并说明通分时易错的一步。'],
+  '函数图像平移':['把 y=x² 的图像先向右平移 3 个单位、再向下平移 1 个单位，写出解析式。','y=2(x+1)²-3 由 y=2x² 经过怎样的平移得到？'],
+  '含参分类讨论':['关于 x 的方程 kx²-2x+1=0 有实数根，求 k 的取值范围（注意 k=0）。','若方程 x²-2x+m=0 有两个不相等实根，求 m 的范围并画数轴表示。'],
+  '实际情境取值':['用 20m 篱笆围矩形菜地，面积为 24m²，求边长并说明哪组解符合实际。','小球高度 h=20t-5t²，求小球落地时间，并解释负根为何舍去。'],
+};
+const TIP = {
+  '方程概念辨析':'讲评时先让学生用自己的话说清“什么是一元二次方程”，再用反例（含分式、含两个未知数）做对比辨析。',
+  '配方法步骤':'把配方拆成“移项—系数化 1—加一次项系数一半的平方”三步，让学生逐步对拍，避免跳步。',
+  '符号运算':'把符号错误单独拎出来做“只改符号”的专项小练，强调两根之积的符号检验。',
+  '应用题建模':'先圈关键词再设未知数：增长率用 a(1±x)ⁿ，面积题先写等量关系再解方程。',
+  '分式化简':'化简前先写“定义域”，化简后回头核对定义域，形成固定动作。',
+  '函数图像平移':'统一口诀“左加右减、上加下减”，并用顶点坐标验证，而不是死记结论。',
+  '含参分类讨论':'含参方程第一句先问“二次项系数是否为 0”，把分类讨论的意识变成条件反射。',
+  '实际情境取值':'解出方程后强制加一步“回到情境检验”，把不符合实际的根写清舍弃理由。',
+};
+
+function rng(seedStr){
+  let h=2166136261;
+  for(let i=0;i<seedStr.length;i++){h^=seedStr.charCodeAt(i);h=Math.imul(h,16777619);}
+  let a=h>>>0;
+  return function(){
+    a=(a+0x6D2B79F5)>>>0;
+    let t=Math.imul(a^(a>>>15),1|a);
+    t=(t+Math.imul(t^(t>>>7),61|t))^t;
+    return ((t^(t>>>14))>>>0)/4294967296;
+  };
+}
+
+/* 一份作业的两次批改 */
+function gradeTwice(key, forceConflict){
+  const r=rng(key), r2=rng(key+'#2');
+  const g1=[],g2=[],conflicts=[];
+  BANK.forEach((q,i)=>{
+    const base=r()>0.38;
+    let flip = forceConflict.includes(q.qno);
+    const confA=+(0.62+r2()*0.34).toFixed(2);
+    const confB=+(0.60+r2()*0.34).toFixed(2);
+    g1.push({qno:q.qno,point:q.point,student_answer:base?q.right:q.wrongs[Math.floor(r()*2)%q.wrongs.length],
+      correct_answer:q.right,correct:base,item_conf:confA,error_type:base?'':q.err});
+    g2.push({qno:q.qno,point:q.point,student_answer:base?q.right:q.wrongs[Math.floor(r2()*2)%q.wrongs.length],
+      correct_answer:q.right,correct:flip?!base:base,item_conf:flip?Math.min(confB,0.68):confB,error_type:(flip?!base:base)?'':q.err});
+    if(flip) conflicts.push(q.qno);
+  });
+  return {g1,g2,conflicts};
+}
+
+const ROSTER=[
+  {no:'01',name:'王思远',plan:'pass'},
+  {no:'02',name:'李佳宁',plan:'pass'},
+  {no:'03',name:'张书豪',plan:'pass'},
+  {no:'04',name:'陈雨桐',plan:'pass'},
+  {no:'05',name:'刘博文',plan:'pass'},
+  {no:'06',name:'赵梓萱',plan:'unrec'},
+  {no:'07',name:'孙浩然',plan:'pass'},
+  {no:'08',name:'周静宜',plan:'low'},
+  {no:'09',name:'吴天宇',plan:'pass'},
+  {no:'10',name:'郑一诺',plan:'pass'},
+  {no:'11',name:'冯可欣',plan:'unrec'},
+  {no:'12',name:'何嘉树',plan:'low'},
+];
+
+const state={
+  task:{code:'MATH3C',title:'高一(3)班 数学 第 3 章 一元二次方程 课堂小测',subject:'数学',deadline:'2026-12-05 18:00'},
+  subs:[], nextId:1, tab:'passed', view:'intro',
+  student:{joined:false,no:'',name:'',mode:'photo',pick:null,last:null},
+  released:false,
+};
+
+function seed(){
+  ROSTER.forEach(p=>{
+    const r=rng(p.no+p.name);
+    let quality=Math.round(55+r()*40);
+    let status='passed', reason='';
+    if(p.plan==='unrec'){quality=Math.round(38+r()*18);status='unrecognizable';}
+    const conflict = p.plan==='low'?[3,6]:[];
+    if(p.plan==='low') status='low_confidence';
+    const {g1,g2,conflicts}=gradeTwice(p.no+p.name, conflict);
+    if(status==='passed' && conflicts.length) status='low_confidence';
+    if(status==='unrecognizable'){
+      reason='照片质量分 '+quality+' 低于阈值，主要问题：'+(p.no==='06'?'模糊、过暗':'倾斜');
+    }else if(status==='low_confidence'){
+      reason=conflicts.map(n=>'第'+n+'题').join('、')+'批改矛盾';
+    }
+    state.subs.push({
+      id:state.nextId++, no:p.no, name:p.name, source:'student',
+      quality, status, reason, g1, g2, conflicts,
+      issues: status==='unrecognizable'?(p.no==='06'
+        ?[{label:'模糊',hint:'照片对焦不清，文字边缘发虚。请把手机放稳、轻点屏幕对焦后重拍。'},
+          {label:'过暗',hint:'光线太暗，系统看不清笔迹。请到窗边或开台灯后重拍。'}]
+        :[{label:'倾斜',hint:'拍摄角度太斜，纸面变形明显。请尽量正对纸面、平行拍摄。'}]):[],
+      review:'pending', final:null, released:false
+    });
+  });
+}
+seed();
+
+/* =========================================================
+   通用渲染工具
+   ========================================================= */
+const app=document.getElementById('app');
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),2000);}
+const shot=(h=120,tilt)=>`<div class="shot-ph ${tilt?'tilt':''}" style="height:${h}px"><span>作业照片</span></div>`;
+const scoreOf=sub=>{const items=sub.final||sub.g1;const right=items.filter(i=>i.correct).length;return Math.round(right/items.length*100);};
+
+/* =========================================================
+   视图：产品说明
+   ========================================================= */
+function viewIntro(){
+  return `
+  <section class="hero">
+    <h1>拍一张作业，<em>几秒钟</em>看清全班错在哪</h1>
+    <p>照片质量前置拦截 → 双轮自动批改 → 可信度判定 → 教师复核放行 → 共性弱点提炼。
+       低可信度的作业绝不硬批，只把靠得住的结果用于班级统计和讲评材料。</p>
+  </section>
+
+  <section class="entry-grid">
+    <button class="entry" data-go="student" style="border:1px solid var(--line)">
+      <div class="icon">📷</div>
+      <h3>我是学生</h3>
+      <p>用老师给的提交码进入任务，拍照或粘贴文字作答。照片不清楚会当场提示重拍，成绩等老师统一发布后可见。</p>
+      <div class="row" style="margin-top:6px"><span class="tag blue">提交作业</span><span class="tag">查看成绩</span></div>
+    </button>
+    <button class="entry teacher" data-go="teacher" style="border:1px solid var(--line)">
+      <div class="icon">🗂️</div>
+      <h3>我是老师</h3>
+      <p>创建任务、批量代传照片、逐题复核低可信度项、一键释放成绩，并导出可打印的讲评提纲。</p>
+      <div class="row" style="margin-top:6px"><span class="tag green">复核放行</span><span class="tag">导出讲评</span></div>
+    </button>
+  </section>
+
+  <section class="card" style="margin-top:20px">
+    <h3 style="font-size:15px;margin-bottom:6px">四步闭环</h3>
+    <p class="muted" style="margin:0">每份作业最终落在下面四个格子之一，状态始终可追溯。</p>
+    <div class="flow">
+      <div class="flow-step"><b>STEP 1 提交</b><span>学生拍照 / 文字作答，教师也可批量代传</span></div>
+      <div class="flow-step"><b>STEP 2 质检</b><span>质量分 &lt; 60 当场提示重拍，不进批改队列</span></div>
+      <div class="flow-step"><b>STEP 3 双批</b><span>两次独立批改，逐题比对对错是否一致</span></div>
+      <div class="flow-step"><b>STEP 4 复核</b><span>教师改完矛盾题 → 释放 → 统计与讲评</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3 style="font-size:15px;margin-bottom:10px">三条硬规则</h3>
+    <div class="row" style="align-items:flex-start;gap:22px">
+      <div style="flex:1;min-width:210px"><span class="tag amber">拿不准就退回</span>
+        <p class="muted" style="margin:6px 0 0">两次批改对错不一致，或照片质量不达标，一律不直接出结果。</p></div>
+      <div style="flex:1;min-width:210px"><span class="tag green">只统计靠得住的</span>
+        <p class="muted" style="margin:6px 0 0">班级弱点只纳入「直接通过 + 已释放」的作业，人工修正项不参与统计。</p></div>
+      <div style="flex:1;min-width:210px"><span class="tag blue">成绩不即时放开</span>
+        <p class="muted" style="margin:6px 0 0">学生提交后看不到分数，教师复核完统一点「释放结果」才可见。</p></div>
+    </div>
+  </section>
+
+  <p class="muted" style="text-align:center;margin-top:24px">本页为纯前端原型，数据全部模拟；完整后端见项目 README</p>`;
+}
+
+/* =========================================================
+   视图：学生端
+   ========================================================= */
+function viewStudent(){
+  const s=state.student;
+  if(!s.joined){
+    return `
+    <div class="steps">
+      <div class="step on"><i>1</i><span>进入任务</span></div>
+      <div class="step"><i>2</i><span>拍照 / 作答</span></div>
+      <div class="step"><i>3</i><span>质检与提交</span></div>
+      <div class="step"><i>4</i><span>等待发布</span></div>
+    </div>
+    <div class="card">
+      <h3 style="font-size:16px">输入提交码开始</h3>
+      <p class="muted" style="margin:6px 0 16px">试试用演示提交码 <b class="mono">MATH3C</b> 进入高一(3)班的数学小测。</p>
+      <label class="field"><span>提交码</span><input type="text" id="f-code" value="MATH3C" style="letter-spacing:2px;text-transform:uppercase"></label>
+      <div class="row">
+        <label class="field" style="flex:1;min-width:110px"><span>学号</span><input type="text" id="f-no" value="13" placeholder="例如 13"></label>
+        <label class="field" style="flex:1;min-width:110px"><span>姓名</span><input type="text" id="f-name" value="新同学" placeholder="例如 林小雨"></label>
+      </div>
+      <button class="btn primary" id="btn-join" style="width:100%">进入作业任务</button>
+    </div>`;
+  }
+  if(s.scoreView) return `
+    <div class="steps">
+      <div class="step done"><i>1</i><span>进入任务</span></div>
+      <div class="step done"><i>2</i><span>拍照 / 作答</span></div>
+      <div class="step done"><i>3</i><span>质检与提交</span></div>
+      <div class="step on"><i>4</i><span>查看成绩</span></div>
+    </div>
+    ${viewStudentScore()}`;
+  if(s.last) return viewStudentResult();
+
+  return `
+  <div class="steps">
+    <div class="step done"><i>1</i><span>进入任务</span></div>
+    <div class="step on"><i>2</i><span>拍照 / 作答</span></div>
+    <div class="step"><i>3</i><span>质检与提交</span></div>
+    <div class="step"><i>4</i><span>等待发布</span></div>
+  </div>
+  <div class="card">
+    <div class="row">
+      <div><div class="muted">当前任务</div><h3 style="font-size:16px">${esc(state.task.title)}</h3>
+      <div class="muted">${esc(state.task.subject)} · 截止 ${esc(state.task.deadline)} · 提交码 ${esc(state.task.code)}</div></div>
+      <div class="spacer"></div>
+      <button class="btn sm" id="btn-leave">切换任务</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="tabs" style="margin-bottom:14px">
+      <button class="tab ${s.mode==='photo'?'active':''}" data-mode="photo">📷 拍照上传</button>
+      <button class="tab ${s.mode==='text'?'active':''}" data-mode="text">⌨️ 文字作答</button>
+    </div>
+    ${s.mode==='photo'?`
+      <div class="dropzone">
+        <div class="big">📄</div>
+        <div><b>点击选择照片</b> 或把图片拖进来</div>
+        <div class="muted" style="margin-top:4px">演示环境用下面的样张模拟不同拍摄质量</div>
+      </div>
+      <div class="samples">
+        <button class="sample" data-q="88"><b>清晰照片</b>质量分 88</button>
+        <button class="sample" data-q="41"><b>模糊 + 过暗</b>质量分 41</button>
+        <button class="sample" data-q="52"><b>倾斜拍摄</b>质量分 52</button>
+      </div>
+      ${s.pick!==null?`<div style="margin-top:12px">${shot(180, s.pick<60)}</div>`:''}
+    `:`
+      <label class="field"><span>把你的答案敲进来（也可只写关键步骤）</span>
+        <textarea id="f-text" style="width:100%;min-height:110px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font-family:inherit;font-size:13.5px">第1题 x=3；第2题 (x-2)²=5；第3题 x₁=5, x₂=-1</textarea>
+      </label>`}
+    <button class="btn primary" id="btn-submit" style="width:100%;margin-top:14px">提交作业</button>
+    <p class="muted" style="text-align:center;margin:8px 0 0">提交后不会立刻看到分数，老师复核完统一点「释放结果」后可见</p>
+  </div>`;
+}
+
+function viewStudentResult(){
+  const s=state.student, r=s.last;
+  let banner='';
+  if(r.status==='unrecognizable'){
+    banner=`<div class="banner bad"><span class="b-icon">⚠️</span><div><b>这张照片没法用，请重拍。</b><br>
+      ${esc(r.reason)}<br><span style="opacity:.75">重拍后再提交一次即可，不会计入缺交。</span></div></div>`;
+  }else if(r.status==='low_confidence'){
+    banner=`<div class="banner warn"><span class="b-icon">🕓</span><div><b>已提交，个别题目需要老师确认。</b><br>
+      系统两次批改在 ${esc(r.conflicts.map(n=>'第'+n+'题').join('、'))} 上结论不一致，按规则不硬批，已转给老师复核。</div></div>`;
+  }else{
+    banner=`<div class="banner ok"><span class="b-icon">✅</span><div><b>提交成功，批改已完成。</b><br>
+      照片质量与两次批改结果都一致，成绩已锁定，等老师统一发布后就能查看。</div></div>`;
+  }
+  const deg=Math.round(r.quality/100*360);
+  const color=r.quality>=THRESHOLD?'var(--mint)':'var(--danger)';
+  return `
+  <div class="steps">
+    <div class="step done"><i>1</i><span>进入任务</span></div>
+    <div class="step done"><i>2</i><span>拍照 / 作答</span></div>
+    <div class="step on"><i>3</i><span>质检与提交</span></div>
+    <div class="step"><i>4</i><span>等待发布</span></div>
+  </div>
+  <div class="card">
+    ${banner}
+    <div class="row" style="gap:18px;align-items:center">
+      <div class="gauge" style="background:conic-gradient(${color} ${deg}deg,#eef1f7 ${deg}deg)">
+        <div class="inner"><div style="text-align:center"><div class="num" style="color:${color}">${r.quality}</div><div class="lbl">质量分</div></div></div>
+      </div>
+      <div style="flex:1;min-width:200px">
+        <div class="row" style="gap:6px"><b style="font-size:13.5px">照片质量检查</b>
+          <span class="tag ${r.quality>=THRESHOLD?'green':'red'}">${r.quality>=THRESHOLD?'通过':'未通过'}（阈值 ${THRESHOLD}）</span></div>
+        ${r.issues&&r.issues.length
+          ? `<ul class="issue-list">${r.issues.map(i=>`<li><b>${esc(i.label)}</b>：${esc(i.hint)}</li>`).join('')}</ul>`
+          : `<p class="muted" style="margin:6px 0 0">文字清晰、亮度与角度都正常，已进入批改队列。</p>`}
+      </div>
+    </div>
+    <div class="row" style="margin-top:16px">
+      ${r.status==='unrecognizable'
+        ? `<button class="btn primary" id="btn-retry">重新拍一张</button>`
+        : `<button class="btn soft" id="btn-score">查看我的成绩</button>`}
+      <span class="muted">学号 ${esc(s.no)} · ${esc(s.name)}</span>
+    </div>
+  </div>
+  <p class="muted" style="text-align:center;margin-top:16px">本次提交编号 #${r.id}</p>`;
+}
+
+function viewStudentScore(){
+  const s=state.student;
+  const mine=state.subs.filter(x=>x.no===s.no);
+  if(!mine.length) return `<div class="card"><div class="empty">还没有你的提交</div></div>`;
+  if(!state.released){
+    return `<div class="card"><div class="banner info"><span class="b-icon">⏳</span><div>
+      <b>老师还没有发布成绩。</b><br>你已提交 ${mine.length} 份作业，老师复核完低可信度题目后统一点「释放结果」。</div></div>
+      <button class="btn" id="btn-back">返回</button></div>`;
+  }
+  const cards=mine.map(sub=>{
+    const items=sub.final||sub.g1;
+    const right=items.filter(i=>i.correct).length;
+    const score=Math.round(right/items.length*100);
+    return `<div class="card">
+      <div class="row">
+        <div><div class="muted">本次得分</div>
+          <div style="font-size:30px;font-weight:800;color:${score>=60?'var(--mint)':'var(--danger)'}">${score}<span style="font-size:14px;color:var(--ink-3)"> / 100</span></div></div>
+        <div class="spacer"></div>
+        <div class="muted" style="text-align:right">答对 ${right} / ${items.length} 题<br>
+          照片质量分 ${sub.quality}<br>${sub.review==='reviewed'?'含教师复核':'自动批改'}</div>
+      </div>
+      <table class="list" style="margin-top:14px">
+        <thead><tr><th>题号</th><th>知识点</th><th>我的答案</th><th>参考答案</th><th>判定</th><th>错因</th></tr></thead>
+        <tbody>${items.map(i=>`<tr>
+          <td>第 ${i.qno} 题</td><td>${esc(i.point)}</td>
+          <td class="mono">${esc(i.student_answer)}</td><td class="mono muted">${esc(i.correct_answer)}</td>
+          <td><span class="tag ${i.correct?'green':'red'}">${i.correct?'正确':'错误'}</span></td>
+          <td class="muted">${i.correct?'':esc(i.error_type)}</td></tr>`).join('')}</tbody>
+      </table></div>`;
+  }).join('');
+  return `<div class="banner ok" style="margin-bottom:14px"><span class="b-icon">🎉</span>
+    <div><b>老师已发布成绩</b><br>下面是你的批改详情，错题对应的知识点就是这次讲评的重点。</div></div>${cards}`;
+}
+
+/* =========================================================
+   视图：教师端
+   ========================================================= */
+function viewTeacher(){
+  const subs=state.subs;
+  const passed=subs.filter(s=>s.status==='passed');
+  const low=subs.filter(s=>s.status==='low_confidence');
+  const unrec=subs.filter(s=>s.status==='unrecognizable');
+
+  return `
+  <div class="card">
+    <div class="row">
+      <div style="min-width:240px">
+        <h3 style="font-size:17px">${esc(state.task.title)}</h3>
+        <div class="muted" style="margin-top:4px">${esc(state.task.subject)} · 截止 ${esc(state.task.deadline)} · 共 8 题</div>
+      </div>
+      <div class="spacer"></div>
+      <div class="code-chip">${esc(state.task.code)}</div>
+      <button class="btn sm" id="btn-copy">复制学生入口</button>
+      <button class="btn sm" id="btn-export">导出讲评提纲</button>
+      <button class="btn primary" id="btn-release">释放结果</button>
+    </div>
+    <div class="stat-grid">
+      <div class="stat"><b>${subs.length}</b><span>已提交</span></div>
+      <div class="stat green"><b>${passed.length}</b><span>直接通过</span></div>
+      <div class="stat amber"><b>${low.length}</b><span>低可信度退回</span></div>
+      <div class="stat red"><b>${unrec.length}</b><span>不可识别退回</span></div>
+    </div>
+    <div class="row" style="border-top:1px solid var(--line);padding-top:12px">
+      <b style="font-size:13.5px">教师代传照片</b>
+      <span class="muted">支持多选，文件名建议「学号_姓名.jpg」自动认领</span>
+      <div class="spacer"></div>
+      <button class="btn sm" id="btn-batch">选择照片并代传</button>
+    </div>
+  </div>
+
+  <div class="tabs" style="margin-top:20px">
+    <button class="tab ${state.tab==='passed'?'active':''}" data-tab="passed">直接通过 <span class="cnt">${passed.length}</span></button>
+    <button class="tab ${state.tab==='low'?'active':''}" data-tab="low">低可信度退回 <span class="cnt">${low.length}</span></button>
+    <button class="tab ${state.tab==='unrec'?'active':''}" data-tab="unrec">不可识别退回 <span class="cnt">${unrec.length}</span></button>
+    <button class="tab ${state.tab==='insights'?'active':''}" data-tab="insights">共性弱点提炼</button>
+  </div>
+  <div>${panel()}</div>`;
+}
+
+function panel(){
+  const subs=state.subs;
+  if(state.tab==='passed'){
+    const rows=subs.filter(s=>s.status==='passed');
+    if(!rows.length) return `<div class="card"><div class="empty"><div class="big">✅</div>还没有直接通过的作业</div></div>`;
+    return `<div class="card">
+      <div class="row" style="margin-bottom:10px"><b style="font-size:13.5px">两次批改结论一致，可直接采信</b>
+        <div class="spacer"></div><span class="muted">勾选后可批量确认</span>
+        <button class="btn sm primary" id="btn-bulk">批量确认无误</button></div>
+      <table class="list"><thead><tr><th style="width:30px"><input type="checkbox" id="chk-all"></th>
+        <th>学生</th><th>学号</th><th>质量分</th><th>首轮得分</th><th>复核</th><th>释放</th></tr></thead>
+      <tbody>${rows.map(s=>`<tr>
+        <td><input type="checkbox" class="rowchk" data-id="${s.id}"></td>
+        <td><span class="avatar">${esc(s.name.slice(-1))}</span> ${esc(s.name)}</td>
+        <td class="mono">${esc(s.no)}</td><td>${s.quality}</td>
+        <td><b>${Math.round(s.g1.filter(i=>i.correct).length/s.g1.length*100)}</b> <span class="muted">/100</span></td>
+        <td>${s.review==='reviewed'?'<span class="tag green">已确认</span>':'<span class="tag">待确认</span>'}</td>
+        <td>${s.released?'<span class="tag green">已释放</span>':'<span class="tag amber">未释放</span>'}</td></tr>`).join('')}</tbody></table>
+      <p class="muted" style="margin:12px 0 0">共 ${rows.length} 份，全部采信 AI 结果，不占用教师时间。</p></div>`;
+  }
+  if(state.tab==='low'){
+    const rows=subs.filter(s=>s.status==='low_confidence');
+    if(!rows.length) return `<div class="card"><div class="empty"><div class="big">🎯</div>没有需要复核的作业</div></div>`;
+    return rows.map(s=>{
+      const diffs=(s.conflicts||[]).map(qno=>{
+        const a=s.g1.find(i=>i.qno===qno), b=s.g2.find(i=>i.qno===qno);
+        return `<tr>
+          <td>第 ${qno} 题</td><td>${esc(a.point)}</td><td class="mono">${esc(a.student_answer)}</td>
+          <td><span class="tag ${a.correct?'green':'red'}">${a.correct?'正确':'错误'}</span> <span class="muted">${a.item_conf}</span></td>
+          <td><span class="tag ${b.correct?'green':'red'}">${b.correct?'正确':'错误'}</span> <span class="muted">${b.item_conf}</span></td>
+          <td><span class="verdict" data-qno="${qno}" data-sub="${s.id}">
+            <button data-v="1" class="${a.correct?'on ok':''}">判对</button>
+            <button data-v="0" class="${a.correct?'':'on no'}">判错</button></span></td></tr>`;
+      }).join('');
+      return `<div class="review-card" data-sub="${s.id}">
+        <div class="review-head"><span class="avatar">${esc(s.name.slice(-1))}</span><b>${esc(s.name)}</b>
+          <span class="muted mono">${esc(s.no)}</span><span class="tag amber">${esc(s.reason)}</span>
+          ${s.review==='reviewed'?'<span class="tag green">已复核</span>':''}
+          <div class="spacer"></div><span class="muted">质量分 ${s.quality}</span></div>
+        <div class="review-body">
+          <div>${shot(150)}</div>
+          <div><div class="muted" style="margin-bottom:6px">两轮批改的分歧点（建议重点看这几题）</div>
+            <table class="diff-table"><thead><tr><th>题号</th><th>知识点</th><th>识别答案</th><th>第一轮</th><th>第二轮</th><th>我来判定</th></tr></thead>
+            <tbody>${diffs}</tbody></table>
+            <div class="review-actions">
+              <button class="btn sm primary" data-act="confirm" data-sub="${s.id}">保存复核结果</button>
+              <button class="btn sm gh" data-act="notify" data-sub="${s.id}">通知学生重拍</button>
+              <button class="btn sm" data-act="offline" data-sub="${s.id}">转线下批改</button>
+            </div></div>
+        </div></div>`;
+    }).join('');
+  }
+  if(state.tab==='unrec'){
+    const rows=subs.filter(s=>s.status==='unrecognizable');
+    if(!rows.length) return `<div class="card"><div class="empty"><div class="big">🖼️</div>没有不可识别的作业</div></div>`;
+    return `<div class="card">${rows.map(s=>`<div class="review-card" data-sub="${s.id}">
+      <div class="review-head"><span class="avatar">${esc(s.name.slice(-1))}</span><b>${esc(s.name)}</b>
+        <span class="muted mono">${esc(s.no)}</span><div class="spacer"></div>
+        <span class="tag red">质量分 ${s.quality}</span></div>
+      <div class="review-body">
+        <div>${shot(130)}</div>
+        <div><div class="banner bad" style="margin-bottom:10px"><span class="b-icon">⚠️</span><div>${esc(s.reason)}</div></div>
+          <div class="row" style="gap:6px">${(s.issues||[]).map(i=>`<span class="tag red">${esc(i.label)}</span>`).join('')}</div>
+          <div class="review-actions">
+            <button class="btn sm primary" data-act="notify" data-sub="${s.id}">通知学生重拍</button>
+            <button class="btn sm" data-act="offline" data-sub="${s.id}">转线下</button>
+          </div></div></div></div>`).join('')}</div>`;
+  }
+  // 共性弱点
+  const stats=aggregate();
+  if(!stats.sample){
+    return `<div class="card"><div class="empty"><div class="big">📊</div>还没有可统计的数据<br>
+      <span class="muted">只有「直接通过」且已释放的作业才计入班级统计${state.released?'':'——请先点右上角「释放结果」'}</span></div></div>`;
+  }
+  if(!stats.questions.length){
+    return `<div class="card"><div class="empty"><div class="big">🎉</div>本次作业整体掌握良好，暂无明显共性错题</div></div>`;
+  }
+  return `<div class="card" style="margin-bottom:14px"><div class="row">
+      <div><b style="font-size:13.5px">统计口径</b><div class="muted">样本 ${stats.sample} 份 · 仅含直接通过 + 已释放 · 被人工修正的作业不计入</div></div>
+      <div class="spacer"></div><button class="btn sm" id="btn-export2">导出讲评提纲</button></div></div>
+    ${stats.questions.map((q,i)=>`<div class="weak">
+      <div class="weak-head"><span class="rank-badge">${i+1}</span>
+        <b>第 ${q.qno} 题 · ${esc(q.point)}</b>
+        <span class="tag ${q.rate>=50?'red':'amber'}">错误率 ${q.rate}%</span>
+        <span class="tag">${esc(q.err)}</span>
+        <div class="spacer"></div><span class="muted">${q.wrong} / ${q.total} 人出错</span></div>
+      <div class="bar"><i class="${q.rate>=50?'hot':''}" style="width:${q.rate}%"></i></div>
+      <div class="muted">涉及：${esc(q.students.join('、'))}</div>
+      <h4>讲评变式题</h4><ol>${q.variants.map(v=>`<li>${esc(v)}</li>`).join('')}</ol>
+      <h4>教学提示</h4><div class="hint-box">${esc(TIP[q.point]||'')}</div></div>`).join('')}`;
+}
+
+/* 聚合：只统计 passed 且 released */
+function aggregate(){
+  const rows=state.subs.filter(s=>s.status==='passed'&&s.released);
+  const bucket={};
+  rows.forEach(s=>{
+    (s.final||s.g1).forEach(it=>{
+      const b=bucket[it.qno]||(bucket[it.qno]={qno:it.qno,point:it.point,total:0,wrong:0,students:[]});
+      b.total++;
+      if(!it.correct){b.wrong++;b.students.push(s.name);}
+    });
+  });
+  const questions=Object.values(bucket).filter(b=>b.wrong>0).map(b=>({
+    ...b, rate:Math.round(b.wrong/b.total*1000)/10,
+    err:(BANK.find(x=>x.qno===b.qno)||{}).err||'概念混淆',
+    variants:VARIANT[b.point]||[]
+  })).sort((a,b)=>b.rate-a.rate).slice(0,5);
+  return {sample:rows.length,questions};
+}
+
+/* =========================================================
+   讲评提纲导出
+   ========================================================= */
+function exportHandout(){
+  const stats=aggregate();
+  const today=new Date();
+  const stamp=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')} ${String(today.getHours()).padStart(2,'0')}:${String(today.getMinutes()).padStart(2,'0')}`;
+  const blocks=stats.questions.length?stats.questions.map((q,i)=>`
+    <div style="border:1px solid #e3e7ef;border-radius:8px;padding:10px 12px;margin-bottom:10px;page-break-inside:avoid">
+      <h3 style="font-size:13px;margin:0 0 6px">${i+1}. 第 ${q.qno} 题 · ${esc(q.point)}
+        <span style="float:right;font-weight:400;color:#d94f4f;font-size:11.5px">错误率 ${q.rate}%（${q.wrong}/${q.total} 人）</span></h3>
+      <p style="margin:4px 0;font-size:12px"><b>主要错误类型：</b>${esc(q.err)}　<b>涉及学生：</b>${esc(q.students.join('、'))}</p>
+      <p style="margin:4px 0;font-size:12px"><b>教学提示：</b>${esc(TIP[q.point]||'')}</p>
+      <p style="margin:4px 0;font-size:12px"><b>讲评变式题：</b></p>
+      <ol style="margin:2px 0 0 18px;padding:0;font-size:12px">${q.variants.map(v=>`<li>${esc(v)}</li>`).join('')}</ol>
+    </div>`).join(''):'<p style="color:#667085">本次作业暂无明显共性错题。</p>';
+
+  document.getElementById('print-sheet').innerHTML=`
+    <div style="border-bottom:2.5px solid #2f5bea;padding-bottom:8px;margin-bottom:14px">
+      <h1 style="font-size:20px;margin:0 0 6px">课堂讲评提纲 · ${esc(state.task.title)}</h1>
+      <div style="color:#667085;font-size:11.5px">学科：${esc(state.task.subject)}　｜　截止时间：${esc(state.task.deadline)}　｜　生成时间：${stamp}</div>
+    </div>
+    <div style="display:flex;gap:22px;margin:12px 0 18px">
+      <div style="background:#f4f6fb;border-radius:6px;padding:7px 14px">统计样本　<b style="color:#2f5bea;font-size:15px">${stats.sample}</b> 份</div>
+      <div style="background:#f4f6fb;border-radius:6px;padding:7px 14px">共性错题　<b style="color:#2f5bea;font-size:15px">${stats.questions.length}</b> 道</div>
+      <div style="background:#f4f6fb;border-radius:6px;padding:7px 14px">统计口径　<b style="color:#2f5bea;font-size:15px">直接通过 + 已释放</b></div>
+    </div>
+    <h2 style="font-size:14px;margin:18px 0 8px;padding-left:8px;border-left:3px solid #2f5bea">共性错题 Top 5</h2>
+    ${blocks}
+    <div style="margin-top:18px;padding-top:8px;border-top:1px dashed #d0d5dd;color:#98a2b3;font-size:10.5px;display:flex;justify-content:space-between">
+      <span>班级作业拍照初批与弱点提炼工具 · 自动生成</span>
+      <span>仅统计直接通过且已释放的作业，人工修正项不计入</span>
+    </div>`;
+  document.getElementById('print-layer').classList.add('show');
+  document.body.classList.add('printing');
+}
+
+/* =========================================================
+   路由与事件
+   ========================================================= */
+function render(){
+  if(state.view==='intro') app.innerHTML=viewIntro();
+  else if(state.view==='student'){ app.className='wrap narrow'; app.innerHTML=viewStudent(); }
+  else { app.className='wrap'; app.innerHTML=viewTeacher(); }
+  document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active', b.dataset.go===state.view));
+  bind();
+}
+
+function go(view){
+  state.view=view;
+  if(view==='student'&&!state.student.scoreView) state.student.scoreView=false;
+  render();
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+
+function bind(){
+  /* 通用跳转 */
+  document.querySelectorAll('[data-go]').forEach(el=>{
+    if(el.tagName==='BUTTON'&&el.classList.contains('entry')) el.onclick=()=>go(el.dataset.go);
+    else if(el.tagName==='BUTTON') el.onclick=()=>go(el.dataset.go);
+  });
+
+  if(state.view==='intro') return;
+
+  if(state.view==='student'){
+    const s=state.student;
+    if(!s.joined){
+      const btn=document.getElementById('btn-join');
+      if(btn) btn.onclick=()=>{
+        const code=(document.getElementById('f-code').value||'').trim().toUpperCase();
+        if(code!==state.task.code) return toast('提交码不存在，试试 MATH3C');
+        const no=(document.getElementById('f-no').value||'').trim();
+        const name=(document.getElementById('f-name').value||'').trim();
+        if(!no||!name) return toast('学号和姓名都要填');
+        s.joined=true; s.no=no; s.name=name; s.scoreView=false;
+        render();
+      };
+      return;
+    }
+    document.querySelectorAll('[data-mode]').forEach(t=>t.onclick=()=>{s.mode=t.dataset.mode;render();});
+    document.querySelectorAll('.sample').forEach(b=>b.onclick=()=>{s.pick=Number(b.dataset.q);render();});
+
+    const leave=document.getElementById('btn-leave');
+    if(leave) leave.onclick=()=>{s.joined=false;s.last=null;s.pick=null;render();};
+
+    const sub=document.getElementById('btn-submit');
+    if(sub) sub.onclick=()=>{
+      if(s.mode==='photo'&&s.pick===null) return toast('先选一张示例照片');
+      let quality=100, issues=[];
+      if(s.mode==='photo'){
+        quality=s.pick;
+        if(quality<THRESHOLD){
+          issues = quality<50
+            ? [{label:'模糊',hint:'照片对焦不清，文字边缘发虚。请把手机放稳、轻点屏幕对焦后重拍。'},
+               {label:'过暗',hint:'光线太暗，系统看不清笔迹。请到窗边或开台灯后重拍。'}]
+            : [{label:'倾斜',hint:'拍摄角度太斜，纸面变形明显。请尽量正对纸面、平行拍摄。'}];
+        }
+      }
+      const key=s.no+s.name+Date.now();
+      const {g1,g2,conflicts}=gradeTwice(key,[]);
+      let status='passed', reason='';
+      if(quality<THRESHOLD){status='unrecognizable';reason=`照片质量分 ${quality} 低于阈值，主要问题：`+issues.map(i=>i.label).join('、');}
+      else if(conflicts.length){status='low_confidence';reason=conflicts.map(n=>'第'+n+'题').join('、')+'批改矛盾';}
+
+      const rec={id:state.nextId++,no:s.no,name:s.name,source:'student',quality,issues,status,reason,
+        g1,g2,conflicts,review:'pending',final:null,released:false};
+      state.subs.push(rec);
+      s.last=rec;
+      s.scoreView=false;
+      render();
+    };
+
+    const score=document.getElementById('btn-score');
+    if(score) score.onclick=()=>{s.scoreView=true;render();};
+    const retry=document.getElementById('btn-retry');
+    if(retry) retry.onclick=()=>{s.last=null;s.pick=null;render();};
+    const back=document.getElementById('btn-back');
+    if(back) back.onclick=()=>{s.scoreView=false;render();};
+    return;
+  }
+
+  /* 教师端 */
+  document.querySelectorAll('[data-tab]').forEach(t=>t.onclick=()=>{state.tab=t.dataset.tab;render();});
+
+  const release=document.getElementById('btn-release');
+  if(release) release.onclick=()=>{
+    let n=0;
+    state.subs.forEach(sub=>{
+      if(sub.status==='passed'){sub.final=sub.g1;sub.released=true;n++;}
+      else if(sub.status==='low_confidence'&&sub.review==='reviewed'){sub.final=sub.final||sub.g1;sub.released=true;n++;}
+    });
+    state.released=true;
+    toast(`已释放 ${n} 份结果，学生端现在可见`);
+    render();
+  };
+
+  const copy=document.getElementById('btn-copy');
+  if(copy) copy.onclick=()=>{
+    const url=location.origin+location.pathname+'#student';
+    if(navigator.clipboard&&window.isSecureContext) navigator.clipboard.writeText(url);
+    toast('学生入口已复制（演示环境为页面内学生端）');
+  };
+
+  const exp=document.getElementById('btn-export');
+  if(exp) exp.onclick=exportHandout;
+  const exp2=document.getElementById('btn-export2');
+  if(exp2) exp2.onclick=exportHandout;
+
+  const batch=document.getElementById('btn-batch');
+  if(batch) batch.onclick=()=>{
+    const r=rng('batch'+Date.now());
+    const names=['13_林小雨','14_许一凡','15_宋清和'];
+    names.forEach((nm,i)=>{
+      const no=nm.split('_')[0], name=nm.split('_')[1];
+      const quality=Math.round(45+r()*45);
+      const {g1,g2,conflicts}=gradeTwice(no+name+Date.now()+i,[]);
+      state.subs.push({id:state.nextId++,no,name,source:'teacher',quality,
+        issues: quality<THRESHOLD?[{label:'模糊',hint:'教师代传：照片对焦不清，建议通知学生重拍。'}]:[],
+        status: quality<THRESHOLD?'unrecognizable':(conflicts.length?'low_confidence':'passed'),
+        reason: quality<THRESHOLD?`教师代传 · 照片质量分 ${quality} 低于阈值，主要问题：模糊`:conflicts.map(n=>'第'+n+'题').join('、')+'批改矛盾',
+        g1,g2,conflicts,review:'pending',final:null,released:false});
+    });
+    toast('已代传 3 张照片');
+    render();
+  };
+
+  const chkAll=document.getElementById('chk-all');
+  if(chkAll) chkAll.onchange=()=>{
+    document.querySelectorAll('.rowchk').forEach(c=>c.checked=chkAll.checked);
+  };
+  const bulk=document.getElementById('btn-bulk');
+  if(bulk) bulk.onclick=()=>{
+    const ids=[...document.querySelectorAll('.rowchk:checked')].map(c=>Number(c.dataset.id));
+    if(!ids.length) return toast('先勾选要确认的作业');
+    state.subs.forEach(s=>{if(ids.includes(s.id)) s.review='reviewed';});
+    toast(`已确认 ${ids.length} 份，等待统一释放`);
+    render();
+  };
+
+  document.querySelectorAll('.verdict button').forEach(b=>{
+    b.onclick=()=>{
+      const wrap=b.parentElement;
+      wrap.querySelectorAll('button').forEach(x=>x.classList.remove('on','ok','no'));
+      b.classList.add('on', b.dataset.v==='1'?'ok':'no');
+    };
+  });
+
+  document.querySelectorAll('.review-actions button').forEach(b=>{
+    b.onclick=()=>{
+      const id=Number(b.dataset.sub), act=b.dataset.act;
+      const sub=state.subs.find(s=>s.id===id);
+      if(!sub) return;
+      if(act==='confirm'){
+        const card=b.closest('.review-card');
+        const corrections=[...card.querySelectorAll('.verdict')].map(v=>({
+          qno:Number(v.dataset.qno),
+          ok:v.querySelector('button.on')&&v.querySelector('button.on').dataset.v==='1'
+        }));
+        const base=sub.g1.map(i=>({...i}));
+        corrections.forEach(c=>{
+          const it=base.find(i=>i.qno===c.qno);
+          if(it){it.correct=!!c.ok;it.teacher_override=true;it.error_type=c.ok?'':(it.error_type||'概念混淆');}
+        });
+        sub.final=base;
+        sub.review='reviewed';
+        toast('复核已保存，点击「释放结果」后学生可见');
+      }else if(act==='notify'){
+        sub.status='unrecognizable';
+        sub.reason='教师复核：照片无法识别，已通知学生重拍';
+        sub.review='reviewed';
+        toast('已标记为通知重拍');
+      }else{
+        sub.status='unrecognizable';
+        sub.reason='教师复核：转线下批改，不计入班级统计';
+        sub.review='reviewed';
+        toast('已转线下');
+      }
+      render();
+    };
+  });
+}
+
+/* 启动 */
+document.querySelectorAll('.nav button').forEach(b=>{b.onclick=()=>go(b.dataset.go);});
+setTimeout(()=>{ /* 等 DOM */ },0);
+render();
+</script>
+</body>
+</html>
