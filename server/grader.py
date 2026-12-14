@@ -431,6 +431,50 @@ def grade_checked(photo: bytes | None, media_type: str, text: str | None,
     return ra
 
 
+SIMILAR_PROMPT = """学生在下面这道题上答错了。请围绕同一个考点，出 3 道举一反三的练习题，帮他真正掌握。
+
+原题信息：
+考点：{point}
+学生作答：{answer}
+正确答案：{correct_answer}
+错因：{error_type}
+{analysis}
+
+要求：
+1. 三道题难度递进：第 1 题同结构换数字，第 2 题换情境或换问法，第 3 题稍作综合。
+2. 题干完整、能直接做，不要出现"同上题""类似地"这种依赖原题的表述。
+3. 每题给出简短答案与一句解题要点（25 字以内）。
+4. 只输出 JSON：{{"items":[{{"q":"题干","a":"答案","tip":"要点"}}]}}"""
+
+
+def make_similar(item: dict) -> list[dict]:
+    """按一道错题出 3 道同考点的变式题。失败时抛 GraderError。"""
+    ana = item.get("analysis") or ""
+    if ana:
+        ana = "解析：" + ana.replace("\n", " ")[:200]
+    data = _json(_post(
+        [{"role": "system", "content": "你是学科老师，出题精准、答案可核。只输出 JSON。"},
+         {"role": "user", "content": SIMILAR_PROMPT.format(
+             point=item.get("point") or "综合",
+             answer=item.get("answer") or "（空）",
+             correct_answer=item.get("correct_answer") or "（未提供）",
+             error_type=item.get("error_type") or "未作答",
+             analysis=ana,
+         )}],
+        1200,
+    ))
+    out = []
+    for g in (data.get("items") or [])[:3]:
+        q = str(g.get("q") or "").strip()
+        if not q:
+            continue
+        out.append({"q": q, "a": str(g.get("a") or "").strip(),
+                    "tip": str(g.get("tip") or "").strip()})
+    if not out:
+        raise GraderError("没能出题，稍后再试")
+    return out
+
+
 def make_handout(rows: list[dict]) -> list[dict]:
     """rows: [{point, rate, wrong, total, error_type}] → 变式题 + 教学提示"""
     if not rows:

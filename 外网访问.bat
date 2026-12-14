@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title 外网访问 - 朱批
+title 外网访问 - 知芽
 echo.
 echo   正在准备外网访问，请稍候…
 echo.

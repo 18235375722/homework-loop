@@ -16,13 +16,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 REPO = sys.argv[1] if len(sys.argv) > 1 else "homework-loop"
 API = "https://api.github.com"
-MSG = """朱批：判题策略升级 + 评语编辑 + 随机点名
+MSG = """知芽：判题策略升级 + 评语编辑 + 随机点名
 
 - 双模型判题改为「一致直接定稿 / 不一致取高置信方结论 / 定稿置信度低于 60% 才退回老师」
 - 逐题记录两模型分歧，老师端可看到"已按更可信一方定稿"的提示并随时改判
 - 老师可以手改评语，学生端刷新即可看到（summary_edited 留痕）
 - 老师端新增随机点名抽签，可只抽这一份还没交的人
-- 助教入口从顶栏移到右下角悬浮球；系统更名「朱批」
+- 助教入口从顶栏移到右下角悬浮球；系统更名「知芽」
 """
 
 

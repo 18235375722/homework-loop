@@ -72,7 +72,8 @@ CREATE TABLE IF NOT EXISTS items(
   fixed INTEGER DEFAULT 0,
   need_review INTEGER DEFAULT 0,   -- 定稿置信度低于 60%，必须老师看一眼
   disagree INTEGER DEFAULT 0,      -- 两个模型结论不一致：已按高置信度定稿，仅作提示
-  changed INTEGER DEFAULT 0        -- 老师改判过：用来统计 AI 的真实准确率
+  changed INTEGER DEFAULT 0,       -- 老师改判过：用来统计 AI 的真实准确率
+  similar TEXT DEFAULT ''          -- 举一反三：缓存的 3 道变式题（JSON）
 );
 CREATE INDEX IF NOT EXISTS idx_items_sub ON items(sub_id);
 CREATE INDEX IF NOT EXISTS idx_subs_task ON subs(task_id);
@@ -111,6 +112,8 @@ def init():
         c.execute("ALTER TABLE items ADD COLUMN changed INTEGER DEFAULT 0")
     if "disagree" not in icols:
         c.execute("ALTER TABLE items ADD COLUMN disagree INTEGER DEFAULT 0")
+    if "similar" not in icols:
+        c.execute("ALTER TABLE items ADD COLUMN similar TEXT DEFAULT ''")
     scols = [r[1] for r in c.execute("PRAGMA table_info(subs)")]
     if "summary_edited" not in scols:
         c.execute("ALTER TABLE subs ADD COLUMN summary_edited INTEGER DEFAULT 0")
@@ -158,6 +161,13 @@ def user_by_session(token: str):
     ).fetchone()
     c.close()
     return dict(row) if row else None
+
+
+def name_of(uid):
+    c = conn()
+    row = c.execute("SELECT name FROM users WHERE id=?", (uid,)).fetchone()
+    c.close()
+    return row["name"] if row else ""
 
 
 def drop_session(token: str):
@@ -474,3 +484,169 @@ def set_note(sid, note):
     c.execute("UPDATE subs SET note=? WHERE id=?", (note, sid))
     c.commit()
     c.close()
+
+
+# ---------------- 错题本 ----------------
+def item_by_id(item_id):
+    c = conn()
+    row = c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+    c.close()
+    return dict(row) if row else None
+
+
+def item_owner(item_id):
+    """这道题属于哪个学生（用来判断能不能看）。"""
+    c = conn()
+    row = c.execute(
+        "SELECT s.uid FROM items i JOIN subs s ON s.id=i.sub_id WHERE i.id=?", (item_id,)
+    ).fetchone()
+    c.close()
+    return row["uid"] if row else None
+
+
+def set_item_similar(item_id, text):
+    c = conn()
+    c.execute("UPDATE items SET similar=? WHERE id=?", (text, item_id))
+    c.commit()
+    c.close()
+
+
+def _latest_ok_subs(where="", args=()):
+    """每个学生每份作业只取最新那次成功提交，避免重复提交把错题本算重。"""
+    c = conn()
+    rows = c.execute(
+        "SELECT s.*, t.title AS task_title, t.subject AS subject "
+        "FROM subs s JOIN tasks t ON t.id=s.task_id "
+        "WHERE s.status IN ('ok','check') "
+        "  AND s.id=(SELECT MAX(s2.id) FROM subs s2 WHERE s2.uid=s.uid AND s2.task_id=s.task_id "
+        "            AND s2.status IN ('ok','check')) " + where +
+        " ORDER BY s.no",
+        args,
+    ).fetchall()
+    c.close()
+    return [dict(r) for r in rows]
+
+
+def _items_of(sub_ids):
+    if not sub_ids:
+        return {}
+    marks = ",".join("?" * len(sub_ids))
+    c = conn()
+    rows = c.execute(
+        "SELECT * FROM items WHERE sub_id IN (%s) ORDER BY sub_id, seq" % marks, tuple(sub_ids)
+    ).fetchall()
+    c.close()
+    out = {}
+    for r in rows:
+        out.setdefault(r["sub_id"], []).append(dict(r))
+    return out
+
+
+def wrong_book(uid=None):
+    """错题本。uid 给了就只看这个学生，否则全班。
+    返回 [每个学生 {uid,no,name,subs,wrongs:[...]}]"""
+    where, args = ("AND s.uid=?", (uid,)) if uid else ("", ())
+    subs = _latest_ok_subs(where, args)
+    items = _items_of([s["id"] for s in subs])
+
+    c = conn()
+    users = {r["id"]: dict(r) for r in c.execute("SELECT * FROM users WHERE role='student'").fetchall()}
+    c.close()
+
+    people = {}
+    for s in subs:
+        p = people.setdefault(s["uid"], {
+            "uid": s["uid"], "no": s["no"], "name": s["name"],
+            "subs": 0, "scored": [], "wrongs": [],
+        })
+        p["subs"] += 1
+        p["scored"].append(s["score"])
+        for it in items.get(s["id"], []):
+            if it["correct"]:
+                continue
+            p["wrongs"].append({
+                "id": it["id"], "sub_id": s["id"], "seq": it["seq"], "no": it["no"],
+                "point": it["point"] or "综合", "answer": it["answer"],
+                "correct_answer": it["correct_answer"], "error_type": it["error_type"] or "未作答",
+                "analysis": it["analysis"] or "", "similar": it["similar"] or "",
+                "conf": it["conf"], "need_review": it["need_review"],
+                "task": s["task_title"], "subject": s["subject"], "at": s["at"],
+            })
+
+    out = []
+    for p in people.values():
+        sc = p["scored"]
+        p["avg"] = round(sum(sc) / len(sc), 1) if sc else 0
+        p["wrong"] = len(p["wrongs"])
+        p["points"] = _top_points(p["wrongs"], 3)
+        p.pop("scored")
+        p["wrongs"].sort(key=lambda x: (x["task"], x["seq"]))
+        out.append(p)
+    # 没交过作业的学生也要出现在班级名单里（只有看全班时才补）
+    if not uid:
+        listed = {p["uid"] for p in out}
+        for u in users.values():
+            if u["id"] not in listed:
+                out.append({"uid": u["id"], "no": u["username"], "name": u["name"],
+                            "subs": 0, "avg": 0, "wrong": 0, "points": [], "wrongs": []})
+    out.sort(key=lambda x: (0, int(x["no"])) if str(x["no"]).isdigit() else (1, str(x["no"])))
+    return out
+
+
+def _top_points(wrongs, n=3):
+    cnt = {}
+    for w in wrongs:
+        cnt[w["point"]] = cnt.get(w["point"], 0) + 1
+    return [k for k, _ in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:n]]
+
+
+def class_report():
+    """老师「我的班级」：每人概况 + 全班薄弱点排行。"""
+    people = wrong_book()
+    subs = _latest_ok_subs()
+    items = _items_of([s["id"] for s in subs])
+
+    total_items = wrong_items = 0
+    by_point, by_type = {}, {}
+    for s in subs:
+        for it in items.get(s["id"], []):
+            total_items += 1
+            pt = it["point"] or "综合"
+            b = by_point.setdefault(pt, {"point": pt, "total": 0, "wrong": 0, "names": set(), "types": {}})
+            b["total"] += 1
+            if it["correct"]:
+                continue
+            wrong_items += 1
+            b["wrong"] += 1
+            b["names"].add(s["name"])
+            t = it["error_type"] or "未作答"
+            b["types"][t] = b["types"].get(t, 0) + 1
+            by_type[t] = by_type.get(t, 0) + 1
+
+    weak = []
+    for b in by_point.values():
+        if not b["wrong"]:
+            continue
+        main = max(b["types"].items(), key=lambda kv: kv[1])[0]
+        weak.append({
+            "point": b["point"], "total": b["total"], "wrong": b["wrong"],
+            "rate": round(b["wrong"] / b["total"] * 100, 1),
+            "names": sorted(b["names"]), "error_type": main,
+        })
+    weak.sort(key=lambda r: (-r["rate"], -r["wrong"]))
+
+    scores = [s["score"] for s in subs]
+    return {
+        "students": [{
+            "uid": p["uid"], "no": p["no"], "name": p["name"], "subs": p["subs"],
+            "avg": p["avg"], "wrong": p["wrong"], "points": p["points"],
+        } for p in people],
+        "weak": weak,
+        "error_types": [{"type": k, "n": v} for k, v in
+                        sorted(by_type.items(), key=lambda kv: -kv[1])],
+        "total_subs": len(subs),
+        "total_items": total_items,
+        "wrong_items": wrong_items,
+        "wrong_rate": round(wrong_items / total_items * 100, 1) if total_items else 0.0,
+        "avg": round(sum(scores) / len(scores), 1) if scores else 0,
+    }

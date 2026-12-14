@@ -1,4 +1,4 @@
-"""朱批 · 服务端
+"""知芽 · 服务端
 
 启动：python -m server.app  （或双击 启动服务.bat）
 学生和老师用浏览器访问同一个地址：http://<这台电脑的IP>:8000
@@ -21,7 +21,7 @@ from . import agent, config, db, grader
 
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
-app = FastAPI(title="朱批", docs_url=None, redoc_url=None)
+app = FastAPI(title="知芽", docs_url=None, redoc_url=None)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 db.init()
@@ -486,6 +486,61 @@ async def edit_summary(request: Request, sid: int, payload: dict):
     return {"ok": True, "sub": db.sub_detail(sid)}
 
 
+# ---------------- 错题本 ----------------
+@app.get("/api/wrongbook")
+def wrongbook(request: Request, uid: int = 0):
+    """学生只能看自己的；老师可以指定 uid 看某个学生。"""
+    u = need(request)
+    if not u:
+        return JSONResponse({"ok": False, "error": "未登录"}, status_code=401)
+    if u["role"] == "student":
+        uid = u["id"]
+    elif not uid:
+        return JSONResponse({"ok": False, "error": "请指定学生"}, status_code=400)
+    book = db.wrong_book(uid)
+    if book:
+        return {"ok": True, "student": book[0]}
+    return {"ok": True, "student": {"uid": uid, "no": "", "name": db.name_of(uid),
+                                    "subs": 0, "avg": 0, "wrong": 0,
+                                    "points": [], "wrongs": []}}
+
+
+@app.get("/api/class")
+def my_class(request: Request):
+    if not need(request, "teacher"):
+        return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
+    return {"ok": True, **db.class_report()}
+
+
+@app.post("/api/items/{item_id}/similar")
+async def item_similar(request: Request, item_id: int, payload: dict = None):
+    """举一反三：围绕这道错题再出 3 道。出过就存下来，不重复花钱。"""
+    u = need(request)
+    if not u:
+        return JSONResponse({"ok": False, "error": "未登录"}, status_code=401)
+    it = db.item_by_id(item_id)
+    if not it:
+        return JSONResponse({"ok": False, "error": "这道题不存在"}, status_code=404)
+    if u["role"] == "student" and db.item_owner(item_id) != u["id"]:
+        return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
+
+    if (payload or {}).get("refresh"):
+        db.set_item_similar(item_id, "")
+        it = db.item_by_id(item_id)
+    if it.get("similar"):
+        try:
+            return {"ok": True, "items": json.loads(it["similar"]), "cached": True}
+        except Exception:
+            pass
+
+    try:
+        got = grader.make_similar(it)
+    except grader.GraderError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=503)
+    db.set_item_similar(item_id, json.dumps(got, ensure_ascii=False))
+    return {"ok": True, "items": got, "cached": False}
+
+
 # ---------------- 错题统计 ----------------
 def build_stats(task_id: int):
     raw = [s for s in db.list_subs(task_id) if s["status"] in ("ok", "check")]
@@ -703,7 +758,7 @@ if __name__ == "__main__":
         pass
 
     print("=" * 46)
-    print("  朱批 已启动")
+    print("  知芽 已启动")
     print(f"  本机访问：http://127.0.0.1:{PORT}")
     for ip in ips:
         print(f"  学生访问：http://{ip}:{PORT}")

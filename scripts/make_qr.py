@@ -51,7 +51,7 @@ def main():
     small = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 21)
     tiny = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 19)
 
-    text = "扫码进入 · 朱批"
+    text = "扫码进入 · 知芽"
     d.text(((W - d.textlength(text, font=title)) / 2, W + 20), text, fill=RED, font=title)
     short = url.replace("https://", "")
     d.text(((W - d.textlength(short, font=small)) / 2, W + 78), short, fill=GRAY, font=small)

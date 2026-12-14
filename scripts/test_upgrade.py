@@ -119,6 +119,65 @@ st = cli.get("/api/state").json()
 check("state 返回学生名单", len(st.get("students", [])) >= 1, f"{len(st.get('students', []))} 人")
 check("名单含姓名", all("name" in x for x in st["students"]))
 
+# ---------- 5. 错题本 / 我的班级 ----------
+print("\n[9] 错题本数据")
+db.add_user("student", "test9", "测试同学", "123456")
+c = db.conn()
+row = c.execute("SELECT id FROM users WHERE username='test9'").fetchone()
+c.close()
+stu2_uid = row["id"]
+stu2 = TestClient(appmod.app)
+stu2.cookies.set("sid", db.create_session(stu2_uid))
+subs_ok = [s for s in db.list_subs(db.active_task()["id"]) if s["status"] in ("ok", "check")]
+owner_uid = subs_ok[0]["uid"] if subs_ok else None
+book = db.wrong_book(owner_uid)[0] if owner_uid else None
+check("wrong_book 能取到一个学生", bool(book), (book or {}).get("name", ""))
+if book:
+    check("错题都是判错的", all(not w.get("correct", 0) for w in book["wrongs"]))
+    check("有知识点归并", isinstance(book["points"], list), book["points"])
+
+r = stu2.get("/api/wrongbook")
+check("学生取自己错题本 200", r.status_code == 200 and r.json().get("ok"), r.status_code)
+check("学生看不到别人的", r.json()["student"]["uid"] == stu2_uid)
+if book and owner_uid:
+    r = cli.get(f"/api/wrongbook?uid={owner_uid}")
+    check("老师按 uid 取学生错题本", r.status_code == 200 and r.json()["student"]["uid"] == owner_uid)
+check("老师不指定 uid 会被要求指定", cli.get("/api/wrongbook").status_code == 400)
+
+print("\n[10] 我的班级")
+r = cli.get("/api/class")
+cj = r.json()
+check("班级接口 200", r.status_code == 200 and cj.get("ok"), r.status_code)
+check("含学生列表", isinstance(cj.get("students"), list), f"{len(cj.get('students', []))} 人")
+check("含薄弱点排行", isinstance(cj.get("weak"), list), f"{len(cj.get('weak', []))} 项")
+if cj.get("weak"):
+    rates = [w["rate"] for w in cj["weak"]]
+    check("薄弱点按错误率降序", rates == sorted(rates, reverse=True), rates[:3])
+
+# 学生不能看班级
+check("学生访问班级被拒", stu2.get("/api/class").status_code == 403)
+
+print("\n[11] 举一反三")
+called = {"n": 0}
+def fake_similar(item):
+    called["n"] += 1
+    return [{"q": f"变式{i}（{item['point']}）", "a": f"答案{i}", "tip": "要点"} for i in (1, 2, 3)]
+appmod.grader.make_similar = fake_similar
+
+target_item = book["wrongs"][0]["id"] if book and book["wrongs"] else None
+if target_item:
+    db.set_item_similar(target_item, "")   # 先清缓存，确保测的是现算
+    r = cli.post(f"/api/items/{target_item}/similar", json={})
+    j = r.json()
+    check("老师取变式题 200", r.status_code == 200 and len(j.get("items", [])) == 3, r.status_code)
+    check("首次是现算的", j.get("cached") is False)
+    r2 = cli.post(f"/api/items/{target_item}/similar", json={})
+    j2 = r2.json()
+    check("第二次命中缓存", j2.get("cached") is True)
+    check("只调用了一次模型", called["n"] == 1, f"call={called['n']}")
+    check("缓存写进库里", bool(db.item_by_id(target_item)["similar"]))
+    check("别的学生不能用", stu2.post(f"/api/items/{target_item}/similar", json={}).status_code == 403)
+
 print("\n" + "=" * 46)
 print(f"通过 {len(ok)} 项，失败 {len(bad)} 项")
 if bad:
