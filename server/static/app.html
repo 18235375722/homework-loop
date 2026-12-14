@@ -95,6 +95,22 @@ table.t tbody tr:hover td{background:#fbfefc}
 .tab:hover{border-color:var(--brand-line);color:var(--brand-d)}
 .tab.on{color:#fff;border-color:transparent;background:linear-gradient(135deg,var(--brand-2),var(--brand));
   box-shadow:0 2px 8px rgba(22,160,106,.22)}
+/* 老师端一排主操作 */
+.ops{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.ops .op{background:#fff;border:1px solid var(--brand-line);color:#14503a;font-weight:500;
+  border-radius:11px;padding:10px 20px;font-size:13.5px;cursor:pointer;transition:.16s;font-family:inherit}
+.ops .op:hover{border-color:var(--brand);background:var(--brand-soft);transform:translateY(-1px)}
+.ops .op.on{background:linear-gradient(135deg,var(--brand-2),var(--brand));color:#fff;border-color:transparent;
+  box-shadow:0 6px 16px rgba(22,160,106,.26)}
+.ops .op.main{background:linear-gradient(135deg,var(--brand-2),var(--brand));color:#fff;border-color:transparent;
+  box-shadow:0 6px 16px rgba(22,160,106,.26)}
+.ops .op.main:hover{filter:brightness(1.04)}
+.cls-sec{display:flex;align-items:center;gap:8px;margin:18px 0 10px}
+.cls-sec h4{font-size:13px;color:var(--ink2);margin:0}
+@media (max-width:560px){
+  .ops{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .ops .op{padding:10px 6px;font-size:13px}
+}
 .drop{border:1.5px dashed var(--brand-line);border-radius:16px;padding:32px 16px;text-align:center;cursor:pointer;background:#fbfefc}
 .drop:hover{border-color:var(--brand);background:var(--brand-soft)}
 .drop .t1{font-size:14px;margin-bottom:4px}
@@ -201,27 +217,26 @@ tr.ana td{background:#f7fdf9;color:#555;font-size:12.5px;line-height:1.75}
 .sum b{display:block;margin-bottom:4px}
 .sum .num,.ana .num{color:var(--brand);font-weight:600;margin-right:2px}
 .sum b{display:block;font-size:12px;color:var(--brand);margin-bottom:3px}
-/* 小助教：可拖动的悬浮芽 */
-.fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));width:50px;height:50px;
-  border-radius:50%;background:linear-gradient(140deg,#5fdcab,#16a06a);color:#fff;
-  display:none;align-items:center;justify-content:center;font-size:18px;font-weight:600;letter-spacing:0;
-  box-shadow:0 6px 18px rgba(22,160,106,.34),inset 0 0 0 1px rgba(255,255,255,.28);
+/* 小萌芽：可拖动的悬浮入口，纯图标 */
+.fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));width:54px;height:54px;
+  border-radius:50%;background:linear-gradient(160deg,#f4fef9 0%,#e6fbf1 55%,#d5f6e7 100%);
+  display:none;align-items:center;justify-content:center;
+  box-shadow:0 10px 24px rgba(22,160,106,.20),0 2px 6px rgba(22,160,106,.12),
+    inset 0 0 0 1.5px rgba(255,255,255,.95),0 0 0 1px rgba(178,232,209,1);
   z-index:150;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;
-  transition:transform .22s cubic-bezier(.2,.8,.3,1),box-shadow .2s,filter .2s;
-  animation:bob 4.6s ease-in-out infinite;font-family:inherit}
+  transition:transform .22s cubic-bezier(.2,.8,.3,1),box-shadow .2s;
+  animation:bob 4.6s ease-in-out infinite}
 .fab.on{display:flex}
+.fab svg{display:block;transition:transform .26s cubic-bezier(.2,.8,.3,1)}
+.fab:hover{box-shadow:0 12px 28px rgba(22,160,106,.26),0 2px 8px rgba(22,160,106,.12),
+    inset 0 0 0 1.5px #fff,0 0 0 1px rgba(190,232,214,.95)}
+.fab:hover svg{transform:rotate(5deg) scale(1.07)}
 .fab:active,.fab.grabbing{cursor:grabbing;animation:none;transform:scale(1.06)}
-.fab:hover{filter:brightness(1.05);box-shadow:0 10px 26px rgba(22,160,106,.42),inset 0 0 0 1px rgba(255,255,255,.34)}
 .fab.dragged{animation:none}
-.fab .fb-tip{position:absolute;right:60px;top:50%;transform:translateY(-50%) scale(.9);white-space:nowrap;
-  background:#123c2c;color:#fff;font-size:12px;font-weight:400;padding:5px 10px;border-radius:8px;
-  opacity:0;pointer-events:none;transition:.18s;letter-spacing:.5px}
-.fab:hover .fb-tip{opacity:1;transform:translateY(-50%) scale(1)}
-.fab .fb-dot{position:absolute;right:-1px;top:-1px;width:11px;height:11px;border-radius:50%;background:#ffd166;
-  border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.16)}
-@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
 @media (max-width:760px){
-  .fab{width:44px;height:44px;font-size:16px}
+  .fab{width:46px;height:46px}
+  .fab svg{width:24px;height:24px}
 }
 /* 评语编辑 */
 .sum-edit{display:block;width:100%;margin-top:8px;min-height:96px;font-size:13px;line-height:1.9;
@@ -306,7 +321,7 @@ tr.ana td{background:#f7fdf9;color:#555;font-size:12.5px;line-height:1.75}
 </header>
 
 <main id="app"></main>
-<div class="fab" id="tutor" title="小助教" data-href="/agent">芽<span class="fb-dot"></span><span class="fb-tip">问小助教</span></div>
+<div class="fab" id="tutor" title="小助教" data-href="/agent"><svg viewBox="0 0 32 32" width="33" height="33" aria-hidden="true"><ellipse cx="9.4" cy="14.6" rx="6.6" ry="4.5" fill="#6ddaae" transform="rotate(-26 9.4 14.6)"/><ellipse cx="22.6" cy="12.4" rx="6.8" ry="4.7" fill="#16a06a" transform="rotate(-26 22.6 12.4)"/><path d="M16 29.2V14.2" stroke="#0f8455" stroke-width="3.2" stroke-linecap="round" fill="none"/></svg></div>
 <div class="mask" id="mask"><div class="modal" id="modal"></div></div>
 <div id="lightbox"></div>
 <div class="mask" id="printwrap"><div class="modal" style="max-width:820px;padding:0;overflow:hidden">
@@ -911,10 +926,12 @@ function teacherView(){
             ${st.models.map(m=>`<option value="${m.id}" ${m.id===st.grade_model?'selected':''}>${esc(m.label)}</option>`).join('')}
           </select>
         </div>`:''}
-        <button class="btn sm red" onclick="openTaskModal()">新建作业</button>
-        <button class="btn sm" onclick="openAccountModal()">账号</button>
-        <button class="btn sm" onclick="openLottery()" title="随机抽一位同学回答问题">抽签</button>
-        ${t?`<button class="btn sm" onclick="openPrint()">导出讲评</button>`:''}
+      </div>
+      <div class="ops">
+        <button class="op main" onclick="openTaskModal()">新建作业</button>
+        <button class="op" onclick="openLottery()" title="随机抽一位同学回答问题">随机点名</button>
+        <button class="op ${S.tab==='class'?'on':''}" onclick="setTab('class')">我的班级</button>
+        ${t?`<button class="op" onclick="openPrint()">导出讲评</button>`:''}
       </div>
     </div>
 
@@ -925,22 +942,18 @@ function teacherView(){
       <div class="stat"><b>${check}</b><span>待确认</span></div>
     </div>
 
+    ${S.tab==='class' ? classView() : `
     <div class="tabs">
       <button class="tab ${S.tab==='all'?'on':''}" onclick="setTab('all')">全部提交</button>
       <button class="tab ${S.tab==='todo'?'on':''}" onclick="setTab('todo')">待处理${blur+check?' '+blur+check:''}</button>
-      <button class="tab ${S.tab==='stat'?'on':''}" onclick="setTab('stat')">错题统计</button>
-      <button class="tab ${S.tab==='class'?'on':''}" onclick="setTab('class')">我的班级</button>
     </div>
-
-    ${S.tab==='class' ? classView()
-      : S.tab==='stat' ? statView()
-      : listView(S.tab==='todo' ? subs.filter(s=>s.status!=='ok') : subs)}
+    ${listView(S.tab==='todo' ? subs.filter(s=>s.status!=='ok') : subs)}`}
   </div>`;
 }
 
 async function setTab(t){
   S.tab = t;
-  if (t === 'class' && !S.cls){
+  if (t === 'class'){
     render();
     try{ S.cls = await api('/api/class'); }catch(e){ toast(e.message); }
   }
@@ -1015,11 +1028,11 @@ async function loadStats(){
       </div>`;
 
     if (!j.count){
-      el.innerHTML = head + `<div class="card"><div class="empty">还没有可统计的作业</div></div>`;
+      el.innerHTML = head + `<div class="card" style="padding:16px 20px"><span class="muted">还没有可统计的作业</span></div>`;
       return;
     }
     if (!j.rows.length){
-      el.innerHTML = head + `<div class="card"><div class="empty">整体掌握较好，没有明显共性错题</div></div>`;
+      el.innerHTML = head + `<div class="card" style="padding:16px 20px"><span class="muted">整体掌握较好，没有明显共性错题</span></div>`;
       return;
     }
     el.innerHTML = head + j.rows.map((q,i)=>`<div class="item">
@@ -1495,10 +1508,12 @@ function stuCard(s){
 function classView(){
   const c = S.cls;
   if (!c) return `<div class="card"><div class="empty">正在汇总班级数据…</div></div>`;
+  setTimeout(loadStats, 0);   // 错题统计并入本页
   const weak = (c.weak || []).slice(0, 8);
   const stus = c.students || [];
   return `<div class="card">
-      <div class="wb-head"><h3>我的班级</h3><div class="spacer"></div>
+      <div class="wb-head"><h3>我的班级 <span class="muted" style="font-weight:400;font-size:12.5px">全班 ${stus.length} 人都在下面</span></h3><div class="spacer"></div>
+        <a class="link" onclick="setTab('all')">← 回到提交列表</a>
         <button class="btn sm" onclick="reloadClass()">刷新</button></div>
       <div class="cls-bar">
         <div class="cls-kpi"><b>${stus.length}</b><span>学生</span></div>
@@ -1517,6 +1532,13 @@ function classView(){
     <div class="card">
       <h4 style="font-size:13px;color:var(--ink2);margin-bottom:10px">学生与错题本</h4>
       <div class="stu-grid">${stus.map(stuCard).join('')}</div>
+    </div>
+    <div class="cls-sec"><h4>错题统计 · 本次作业</h4></div>
+    <div id="statbox"><div class="card"><div class="empty">正在统计…</div></div></div>
+    <div class="card" style="margin-top:12px">
+      <div class="wb-head"><h3>管理账号</h3><div class="spacer"></div>
+        <button class="btn sm" onclick="openAccountModal()">打开账号管理</button></div>
+      <div class="muted">批量添加学生、改学号姓名、重置密码、管理老师账号都在这里。</div>
     </div>`;
 }
 
