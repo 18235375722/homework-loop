@@ -268,6 +268,7 @@ def _parse_grade(raw_text):
             "confidence": max(0.0, min(1.0, conf)),
             "analysis": str(it.get("analysis") or "")[:160],
             "need_review": 0,
+            "disagree": 0,
         })
     return {"items": out, "summary": str(data.get("summary") or "")[:300]}
 
@@ -298,8 +299,19 @@ def _pool_grade(messages):
     raise last if isinstance(last, GraderError) else GraderError(str(last))
 
 
+REVIEW_CONF = 0.60   # 定稿置信度低于这个值 → 退回老师核对
+
+
 def _merge(ra, rb):
-    """两份逐题结果对齐：结论一样就取更保守的置信度，不一样就标「待确认」。"""
+    """两份逐题结果对齐，按「一致就定稿、不一致取更自信那份」合成一份最终结论。
+
+    · 结论一致        → 直接出答案，置信度取两者较低的那个（保守）
+    · 结论不一致      → 取置信度更高的那一方的结论出答案，置信度打九折
+    · 最终置信度 <0.6 → 退回老师核对（need_review=1）
+    · 题数对不上      → 至少一方读错了卷面，整卷退回
+
+    返回不一致的题数，用于日志。
+    """
     bmap = {}
     for it in rb["items"]:
         bmap.setdefault(str(it["no"]).strip(), it)
@@ -308,21 +320,36 @@ def _merge(ra, rb):
         # 题数都不一样 = 至少一方读错了卷面，整卷都要人看一眼
         for it in ra["items"]:
             it["need_review"] = 1
+            it["disagree"] = 1
         return len(ra["items"])
 
     disagree = 0
     for it in ra["items"]:
+        it["disagree"] = 0
         o = bmap.get(str(it["no"]).strip())
         if o is None:
             it["need_review"] = 1
+            it["disagree"] = 1
             disagree += 1
             continue
-        if bool(o["correct"]) != bool(it["correct"]):
-            it["need_review"] = 1
-            it["confidence"] = min(it["confidence"], 0.5)   # 低于阈值，页面会标黄
-            disagree += 1
+
+        ca, cb = float(it["confidence"]), float(o["confidence"])
+        if bool(o["correct"]) == bool(it["correct"]):
+            # 一致：两个都看对了才敢定稿，取低的那份置信度
+            it["need_review"] = 1 if min(ca, cb) < REVIEW_CONF else 0
+            it["confidence"] = min(ca, cb)
         else:
-            it["confidence"] = min(it["confidence"], float(o["confidence"]))
+            # 不一致：谁更自信听谁的，置信度乘以 0.9 表示仍有分歧
+            disagree += 1
+            it["disagree"] = 1
+            win = it if ca >= cb else o
+            it["correct"] = bool(win["correct"])
+            it["correct_answer"] = win.get("correct_answer") or it["correct_answer"]
+            it["error_type"] = "" if it["correct"] else (win.get("error_type") or "未作答")
+            if win.get("analysis"):
+                it["analysis"] = win["analysis"]
+            it["confidence"] = round(max(ca, cb) * 0.9, 2)
+            it["need_review"] = 1 if it["confidence"] < REVIEW_CONF else 0
     return disagree
 
 
@@ -339,9 +366,10 @@ def grade_checked(photo: bytes | None, media_type: str, text: str | None,
 
     两个模型并行读同一张卷：
       · 逐题结论一致 → 直接定稿，置信度取较低的那个（保守）
-      · 结论不一致 / 题数对不上 → 该题标 need_review，整卷转「待老师确认」
+      · 结论不一致   → 取置信度更高那一方的结论出答案，置信度打九折
+      · 定稿置信度 <0.6 → 该题标 need_review，退回老师核对
 
-    返回 {"items", "summary", "dual", "disagree", "model", "seconds"}
+    返回 {"items", "summary", "dual", "disagree", "review", "model", "seconds"}
     """
     if not config.READY:
         raise GraderError("服务端未配置密钥")
@@ -390,14 +418,16 @@ def grade_checked(photo: bytes | None, media_type: str, text: str | None,
         disagree = 0
         for it in ra["items"]:
             it.setdefault("need_review", 0)
+            it.setdefault("disagree", 0)
         print(f"[批改] 副模型 {b} 失败（{eb}），本次单模型判定", flush=True)
     else:
         disagree = _merge(ra, rb)
 
-    ra.update(dual=rb is not None, disagree=disagree, model=model_used,
+    review = sum(1 for it in ra["items"] if it.get("need_review"))
+    ra.update(dual=rb is not None, disagree=disagree, review=review, model=model_used,
               seconds=round(_t.time() - t0, 1))
     print(f"[批改] {model_used} + {b if rb is not None else '-'} "
-          f"{ra['seconds']}s，{len(ra['items'])} 题，不一致 {disagree} 题", flush=True)
+          f"{ra['seconds']}s，{len(ra['items'])} 题，不一致 {disagree} 题，退回 {review} 题", flush=True)
     return ra
 
 

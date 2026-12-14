@@ -17,11 +17,19 @@ GRAY = "#8a8f98"
 
 
 def current_url():
-    log = ROOT / "cf.err"
-    if log.exists():
-        import re
+    import re
 
-        hits = re.findall(r"https://[a-z0-9-]+\.trycloudflare\.com", log.read_text(errors="ignore"))
+    # Cloudflare 快速隧道（cf.err / cf.log 里都可能有）
+    for name in ("cf.err", "cf.log"):
+        log = ROOT / name
+        if log.exists():
+            hits = re.findall(r"https://[a-z0-9-]+\.trycloudflare\.com", log.read_text(errors="ignore"))
+            if hits:
+                return hits[-1]
+    # cpolar 隧道（备用线路）
+    log = ROOT / "cp.log"
+    if log.exists():
+        hits = re.findall(r"Tunnel established at (https://\S+?)[\"\s]", log.read_text(errors="ignore"))
         if hits:
             return hits[-1]
     return "http://192.168.1.4:8000"
@@ -43,11 +51,11 @@ def main():
     small = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 21)
     tiny = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 19)
 
-    text = "扫码进入 · 班级作业批改系统"
+    text = "扫码进入 · 朱批"
     d.text(((W - d.textlength(text, font=title)) / 2, W + 20), text, fill=RED, font=title)
     short = url.replace("https://", "")
     d.text(((W - d.textlength(short, font=small)) / 2, W + 78), short, fill=GRAY, font=small)
-    tip = "演示时电脑需开机运行，地址重启后会变"
+    tip = "服务部署在云端，随时可访问"
     d.text(((W - d.textlength(tip, font=tiny)) / 2, W + 114), tip, fill=GRAY, font=tiny)
     canvas.save(ROOT / "二维码-带标题.png")
     print("地址：" + url)

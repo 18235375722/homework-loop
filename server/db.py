@@ -15,6 +15,9 @@ UPLOADS = DATA / "uploads"
 UPLOADS.mkdir(exist_ok=True)
 DB_PATH = DATA / "app.db"
 
+# 置信度低于这个值，这道题退回老师核对。改这里就全局生效（app.py 也从这里取）。
+REVIEW_CONF = 0.60
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -67,7 +70,8 @@ CREATE TABLE IF NOT EXISTS items(
   error_type TEXT DEFAULT '',
   conf REAL DEFAULT 1,
   fixed INTEGER DEFAULT 0,
-  need_review INTEGER DEFAULT 0,   -- 两个模型结论不一致，必须老师看一眼
+  need_review INTEGER DEFAULT 0,   -- 定稿置信度低于 60%，必须老师看一眼
+  disagree INTEGER DEFAULT 0,      -- 两个模型结论不一致：已按高置信度定稿，仅作提示
   changed INTEGER DEFAULT 0        -- 老师改判过：用来统计 AI 的真实准确率
 );
 CREATE INDEX IF NOT EXISTS idx_items_sub ON items(sub_id);
@@ -105,6 +109,11 @@ def init():
         c.execute("ALTER TABLE items ADD COLUMN need_review INTEGER DEFAULT 0")
     if "changed" not in icols:
         c.execute("ALTER TABLE items ADD COLUMN changed INTEGER DEFAULT 0")
+    if "disagree" not in icols:
+        c.execute("ALTER TABLE items ADD COLUMN disagree INTEGER DEFAULT 0")
+    scols = [r[1] for r in c.execute("PRAGMA table_info(subs)")]
+    if "summary_edited" not in scols:
+        c.execute("ALTER TABLE subs ADD COLUMN summary_edited INTEGER DEFAULT 0")
     if not c.execute("SELECT 1 FROM users WHERE role='teacher'").fetchone():
         c.execute(
             "INSERT INTO users(role,username,name,pwd,created) VALUES('teacher','teacher','班主任',?,?)",
@@ -282,17 +291,31 @@ def set_sub_result(sid, status, score, note, summary):
     c.close()
 
 
+def set_summary(sid, text: str) -> bool:
+    """老师手改评语。AI 生成的那份被覆盖，标记 summary_edited=1 留个痕。"""
+    c = conn()
+    cur = c.execute(
+        "UPDATE subs SET summary=?, summary_edited=1 WHERE id=?",
+        (str(text or "").strip()[:1000], sid),
+    )
+    ok = cur.rowcount > 0
+    c.commit()
+    c.close()
+    return ok
+
+
 def add_items(sid, items):
     c = conn()
     for i, it in enumerate(items, 1):
         c.execute(
-            "INSERT INTO items(sub_id,seq,no,point,answer,correct_answer,correct,error_type,conf,analysis,need_review)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO items(sub_id,seq,no,point,answer,correct_answer,correct,error_type,conf,analysis,need_review,disagree)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 sid, i, str(it.get("no", i)), it.get("point", ""), it.get("answer", ""),
                 it.get("correct_answer", ""), 1 if it.get("correct") else 0,
                 it.get("error_type", ""), float(it.get("confidence", 1) or 0),
                 it.get("analysis", ""), 1 if it.get("need_review") else 0,
+                1 if it.get("disagree") else 0,
             ),
         )
     c.commit()
@@ -366,7 +389,7 @@ def del_item(item_id):
 
 
 def refresh_sub(sid):
-    """按逐题结果重算分数；低置信 / 两模型打架的题决定是否仍在待核对。"""
+    """按逐题结果重算分数；置信度低于 60% 的题决定是否仍在待核对。"""
     c = conn()
     items = c.execute("SELECT correct,conf,fixed,need_review FROM items WHERE sub_id=?", (sid,)).fetchall()
     if not items:
@@ -375,9 +398,9 @@ def refresh_sub(sid):
     total = len(items)
     right = sum(1 for i in items if i["correct"])
     score = round(right / total * 100)
-    pending = [i for i in items if (i["conf"] < 0.55 or i["need_review"]) and not i["fixed"]]
+    pending = [i for i in items if (i["conf"] < REVIEW_CONF or i["need_review"]) and not i["fixed"]]
     status = "check" if pending else "ok"
-    left = [i for i in items if i["conf"] < 0.55]
+    left = [i for i in items if i["conf"] < REVIEW_CONF]
     note = f"第 {len(left)} 题字迹不清，老师已核定" if left and not pending else (
         f"有 {len(pending)} 题待老师确认" if pending else ""
     )

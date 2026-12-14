@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>作业批改系统</title>
+<title>朱批</title>
 <style>
 :root{
   --red:#c8102e;--red-d:#a30d25;--red-soft:#fdf1f2;--red-line:#f0d3d6;
@@ -120,6 +120,8 @@ table.t tr.need td:first-child{box-shadow:inset 3px 0 0 #e0a33c}
 .needsum{display:flex;align-items:center;gap:8px;background:#fffbf1;border:1px solid #f3e2c2;color:#8a5a10;
   border-radius:4px;padding:8px 12px;font-size:12.5px;margin-bottom:10px}
 .needsum b{color:#7a4d08}
+.needsum.ok{background:var(--red-soft);border-color:var(--red-line);color:#8a1226}
+.needsum.ok b{color:var(--red)}
 .empty{text-align:center;color:var(--ink3);padding:48px 0;font-size:13px}
 #toast{position:fixed;left:50%;bottom:32px;transform:translate(-50%,16px);background:#222;color:#fff;padding:9px 16px;
   border-radius:4px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:300}
@@ -180,18 +182,43 @@ tr.ana td{background:#fdfbfb;color:#555;font-size:12.5px;line-height:1.75}
 .sum b{display:block;margin-bottom:4px}
 .sum .num,.ana .num{color:var(--red);font-weight:600;margin-right:2px}
 .sum b{display:block;font-size:12px;color:var(--red);margin-bottom:3px}
+/* 小助教：右下角悬浮球，不抢视线 */
+.fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));width:46px;height:46px;
+  border-radius:50%;background:#fff;color:var(--red);border:1px solid var(--red-line);
+  display:none;align-items:center;justify-content:center;font-size:15px;font-weight:600;
+  text-decoration:none;box-shadow:0 3px 12px rgba(200,16,46,.14);z-index:150;
+  opacity:.82;transition:.18s;font-family:inherit}
+.fab.on{display:flex}
+.fab:hover,.fab:active{opacity:1;background:var(--red);color:#fff;border-color:var(--red);
+  box-shadow:0 5px 16px rgba(200,16,46,.3)}
+@media (max-width:760px){
+  .fab{width:40px;height:40px;right:10px;bottom:calc(76px + env(safe-area-inset-bottom));
+    opacity:.7;font-size:14px}
+}
+/* 评语编辑 */
+.sum-edit{display:block;width:100%;margin-top:8px;min-height:96px;font-size:13px;line-height:1.9;
+  padding:8px 10px;border:1px solid var(--red-line);border-radius:4px;background:#fff}
+.sum-tools{display:flex;gap:8px;align-items:center;margin-top:6px}
+.sum-tools .muted{font-size:11.5px}
+/* 抽签 */
+.lots{text-align:center;padding:10px 0 4px}
+.lots .pick{font-size:44px;font-weight:600;color:var(--red);line-height:1.2;min-height:56px;
+  letter-spacing:1px;font-variant-numeric:tabular-nums}
+.lots .sub{color:var(--ink3);font-size:12.5px;min-height:20px;margin-top:4px}
+.lots .pool{color:var(--ink3);font-size:12px;margin-top:14px}
 </style>
 </head>
 <body>
 
 <header class="bar">
   <div class="bar-in">
-    <div class="logo"><i></i>作业批改系统</div>
+    <div class="logo"><i></i>朱批</div>
     <div class="who" id="who"></div>
   </div>
 </header>
 
 <main id="app"></main>
+<a class="fab" id="tutor" href="/agent" target="_blank" title="小助教">助</a>
 <div class="mask" id="mask"><div class="modal" id="modal"></div></div>
 <div id="lightbox"></div>
 <div class="mask" id="printwrap"><div class="modal" style="max-width:820px;padding:0;overflow:hidden">
@@ -429,8 +456,8 @@ let loginTab = 'student';
 
 function loginView(){
   return `<div class="auth"><div class="auth-card">
-    <h1>作业批改系统</h1>
-    <div class="sub">学生提交作业 · 老师查看批改</div>
+    <h1>朱批</h1>
+    <div class="sub">一寸朱笔，批尽一卷</div>
     <div class="seg">
       <button class="${loginTab==='student'?'on':''}" onclick="setLoginTab('student')">学生登录</button>
       <button class="${loginTab==='teacher'?'on':''}" onclick="setLoginTab('teacher')">老师登录</button>
@@ -485,8 +512,10 @@ async function boot(){
 
 function render(){
   $('who').innerHTML = S.role
-    ? `${esc(S.name)}<span style="color:#ddd">|</span><a class="link" href="/agent" target="_blank">找助教</a><span style="color:#ddd">|</span><span class="link" onclick="logout()">退出</span>` : '';
+    ? `${esc(S.name)}<span style="color:#ddd">|</span><span class="link" onclick="logout()">退出</span>` : '';
   $('mask').classList.remove('on');
+  // 小助教只做成右下角悬浮球，登录页不出现
+  $('tutor').classList.toggle('on', !!S.role);
   if (!S.role){
     app.innerHTML = loginView();
     return;
@@ -793,6 +822,7 @@ function teacherView(){
         </div>`:''}
         <button class="btn sm red" onclick="openTaskModal()">新建作业</button>
         <button class="btn sm" onclick="openAccountModal()">账号</button>
+        <button class="btn sm" onclick="openLottery()" title="随机抽一位同学回答问题">抽签</button>
         ${t?`<button class="btn sm" onclick="openPrint()">导出讲评</button>`:''}
       </div>
     </div>
@@ -911,12 +941,14 @@ async function openSub(id){
     const s = j.sub;
     const items = s.items || [];
     const canFix = S.role === 'teacher';
-    const needN = items.filter(i=>i.conf<0.55||i.need_review).length;
+    const CONF = 0.60;
+    const needN = items.filter(i=>i.conf < CONF).length;
+    const splitN = items.filter(i=>i.disagree && i.conf >= CONF).length;
     const rows = items.map(i=>{
-      const need = i.conf < 0.55 || i.need_review;
-      const why = i.need_review ? '两个模型结论不一致' : (i.conf < 0.55 ? '字迹/作答看不清' : '');
+      const need = i.conf < CONF;
+      const why = need ? '定稿把握不到六成，请核对' : (i.disagree ? '两个模型判得不一样，已取更可信的一方' : '');
       return `<tr class="${need?'need':''}">
-      <td>${esc(i.no)}${need?`<span class="dotneed" title="${why}，请核对"></span>`:''}</td><td>${esc(i.point)}</td>
+      <td>${esc(i.no)}${(need||i.disagree)?`<span class="dotneed" title="${why}"></span>`:''}</td><td>${esc(i.point)}</td>
       <td class="mono">${esc(i.answer)}</td>
       <td class="mono muted">${esc(i.correct_answer)}</td>
       <td>${i.correct?'<span class="tag green">对</span>':'<span class="tag red">错</span>'}</td>
@@ -948,11 +980,17 @@ async function openSub(id){
               <div class="spacer"></div>
               <div class="muted" style="text-align:right">答对 ${items.filter(i=>i.correct).length}/${items.length} 题</div>
             </div>
-            ${canFix&&needN?`<div class="needsum"><b>${needN} 题待您核对</b>两模型结论不一致的题已标出，判对/判错点一下即可。</div>`:''}
+            ${canFix&&needN?`<div class="needsum"><b>${needN} 题待您核对</b>把握不到六成的题已标出，判对/判错点一下即可。</div>`:''}
+            ${canFix&&!needN&&splitN?`<div class="needsum ok"><b>${splitN} 题两模型判法不同</b>已按更可信的一方定稿，觉得不对可以在这里改判。</div>`:''}
             <div style="overflow:auto"><table class="t${canFix?' fixable':''}">
               <thead><tr><th>题</th><th>知识点</th><th>作答</th><th>正确答案</th><th>判定</th><th>错因</th>${canFix?'<th>核定</th>':''}</tr></thead>
               <tbody>${rows}</tbody></table></div>
-            ${s.summary?`<div class="sum"><b>老师评语</b>${nl(s.summary)}</div>`:''}`}
+            ${canFix
+              ? `<div class="sum"><b>评语${s.summary_edited?'（老师已改）':''}</b>
+                  <textarea class="sum-edit" id="sum-txt">${esc(s.summary||'')}</textarea>
+                  <div class="sum-tools"><button class="btn sm red" onclick="saveSummary(${s.id})">保存评语</button>
+                  <span class="muted">学生端会看到改后的版本</span></div></div>`
+              : (s.summary?`<div class="sum"><b>老师评语</b>${nl(s.summary)}</div>`:'')}`}
         </div>
       </div>`;
     $('mask').classList.add('on');
@@ -984,6 +1022,101 @@ async function delItem(itemId){
 async function notifyRedo(id){
   try{ await api('/api/subs/' + id + '/notify', {method:'POST'}); closeModal(); await refreshState(); toast('已通知'); }
   catch(e){ toast(e.message); }
+}
+
+async function saveSummary(sid){
+  const t = $('sum-txt').value.trim();
+  try{
+    await api('/api/subs/' + sid + '/summary', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({text: t})
+    });
+    toast('评语已保存');
+    closeModal();
+    openSub(sid);
+  }catch(e){ toast(e.message); }
+}
+
+/* ---------------- 随机点名 ---------------- */
+let lotTimer = 0, lotOnly = false;
+
+function lotAll(){
+  const subs = S.state.subs || [];
+  const by = {};
+  subs.forEach(s => {
+    const key = s.no || s.name;
+    if (!by[key] || (s.attempt||1) > (by[key].attempt||1)) by[key] = s;
+  });
+  const roster = S.state.students || [];
+  return roster.map(x => {
+    const s = by[x.username] || by[x.name] || null;
+    return {name: x.name, no: x.username, sub: s};
+  });
+}
+
+function lotPool(){
+  const all = lotAll();
+  return lotOnly ? all.filter(x => !x.sub) : all;
+}
+
+function openLottery(){
+  lotOnly = false;
+  renderLottery('');
+  $('mask').classList.add('on');
+}
+
+function lotSubText(x){
+  if (!x.sub) return lotOnly ? '这一份还没交' : '还没有提交';
+  const st = x.sub.status;
+  if (st === 'grading') return '已交 · 正在批改';
+  if (st === 'blur') return '已交 · 需重拍';
+  if (st === 'error') return '已交 · 批改失败';
+  return `已交 · ${x.sub.score != null ? x.sub.score + ' 分' : '待确认'}`;
+}
+
+function renderLottery(pick){
+  const pool = lotPool();
+  const all = lotAll();
+  $('modal').innerHTML = `<div class="modal-h"><h3>随机点名</h3><div class="spacer"></div>
+      <button class="btn sm" onclick="closeLottery()">关闭</button></div>
+    <div class="lots">
+      <div class="pick" id="lot-pick">${pick ? esc(pick.name) : '—'}</div>
+      <div class="sub" id="lot-sub">${pick ? esc(lotSubText(pick)) : (pool.length ? '点下面开始' : '名单里还没有学生')}</div>
+      <div style="margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+        <button class="btn red" id="lot-btn" onclick="drawLottery()" ${pool.length ? '' : 'disabled'}>${pick ? '再抽一次' : '开始抽取'}</button>
+      </div>
+      <div class="pool">
+        <label style="cursor:pointer"><input type="checkbox" ${lotOnly ? 'checked' : ''} onchange="toggleLotOnly(this.checked)" style="width:auto;margin-right:6px">只抽这一份还没交的人</label>
+        <div style="margin-top:8px">候选 ${pool.length} 人 / 全班 ${all.length} 人</div>
+      </div>
+    </div>`;
+}
+
+function toggleLotOnly(v){ lotOnly = !!v; renderLottery(''); }
+
+function closeLottery(){
+  if (lotTimer){ clearInterval(lotTimer); lotTimer = 0; }
+  closeModal();
+}
+
+function drawLottery(){
+  const pool = lotPool();
+  if (!pool.length) return toast(lotOnly ? '这一份全都交了' : '名单里还没有学生');
+  if (lotTimer) clearInterval(lotTimer);
+  const pickEl = $('lot-pick'), subEl = $('lot-sub');
+  const start = Date.now(), dur = 1100;
+  lotTimer = setInterval(() => {
+    if (Date.now() - start < dur){
+      pickEl.textContent = pool[Math.floor(Math.random()*pool.length)].name;
+      return;
+    }
+    clearInterval(lotTimer); lotTimer = 0;
+    const win = pool[Math.floor(Math.random()*pool.length)];
+    pickEl.textContent = win.name;
+    subEl.textContent = lotSubText(win);
+    const btn = $('lot-btn');
+    if (btn) btn.textContent = '再抽一次';
+  }, 70);
 }
 
 function openTaskModal(){

@@ -1,4 +1,4 @@
-"""作业批改系统 · 服务端
+"""朱批 · 服务端
 
 启动：python -m server.app  （或双击 启动服务.bat）
 学生和老师用浏览器访问同一个地址：http://<这台电脑的IP>:8000
@@ -21,13 +21,13 @@ from . import agent, config, db, grader
 
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
-app = FastAPI(title="作业批改系统", docs_url=None, redoc_url=None)
+app = FastAPI(title="朱批", docs_url=None, redoc_url=None)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 db.init()
 
 QUALITY_THRESHOLD = 60      # 低于这个分数不收，转老师
-CONF_THRESHOLD = 0.55       # 低于这个置信度的题转老师核对
+CONF_THRESHOLD = db.REVIEW_CONF   # 定稿置信度低于 60% 的题退回老师核对
 BLUR_CONF = 0.3             # 低于这个的当作“看不清”，直接不计分
 
 # 池子里每个模型的中文名，老师端下拉显示用
@@ -351,14 +351,16 @@ def _grade_job(sid: int, raw: bytes, media_type: str, text: str,
         total = len(kept)
         right = sum(1 for i in kept if i["correct"])
         score = round(right / total * 100) if total else 0
-        low = [i["no"] for i in kept if i["confidence"] < CONF_THRESHOLD]
-        conflict = [i["no"] for i in kept if i.get("need_review")]
-        status = "check" if (low or conflict) else "ok"
+        # 退回老师的只有一种情况：定稿置信度不到 60%
+        low = [i["no"] for i in kept if i["need_review"] or i["confidence"] < CONF_THRESHOLD]
+        # 两模型判读不同、但已按高置信度定稿的题：只提示，不退
+        split = [i["no"] for i in kept if i.get("disagree") and i["no"] not in low]
+        status = "check" if low else "ok"
         parts = []
-        if conflict:
-            parts.append(f"第 {'、'.join(conflict)} 题两个模型判断不一致，请老师核定")
         if low:
-            parts.append(f"第 {'、'.join(low)} 题字迹不清，待老师确认")
+            parts.append(f"第 {'、'.join(low)} 题把握不足六成，请老师核定")
+        if split:
+            parts.append(f"另有 {len(split)} 题两个模型判读不同，已按把握大的一方定稿")
         note = "；".join(parts)
         if blur:
             note = (note + "；" if note else "") + f"另有 {len(blur)} 处内容看不清，未计分"
@@ -472,6 +474,16 @@ async def notify(request: Request, sid: int):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     db.set_note(sid, "老师已通知重拍，请重新上传")
     return {"ok": True}
+
+
+@app.post("/api/subs/{sid}/summary")
+async def edit_summary(request: Request, sid: int, payload: dict):
+    """老师改评语：学生端刷新就能看到改后的版本。"""
+    if not need(request, "teacher"):
+        return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
+    if not db.set_summary(sid, payload.get("text") or ""):
+        return JSONResponse({"ok": False, "error": "这份作业不存在"}, status_code=404)
+    return {"ok": True, "sub": db.sub_detail(sid)}
 
 
 # ---------------- 错题统计 ----------------
@@ -691,7 +703,7 @@ if __name__ == "__main__":
         pass
 
     print("=" * 46)
-    print("  作业批改系统 已启动")
+    print("  朱批 已启动")
     print(f"  本机访问：http://127.0.0.1:{PORT}")
     for ip in ips:
         print(f"  学生访问：http://{ip}:{PORT}")

@@ -28,3 +28,7 @@ ghlogin.*
 _hosts*.txt
 _pat.txt
 二维码*.png
+
+deepseek_key.txt
+tools/*.msi
+tools/*.exe
