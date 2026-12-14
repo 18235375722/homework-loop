@@ -32,3 +32,6 @@ _pat.txt
 deepseek_key.txt
 tools/*.msi
 tools/*.exe
+
+# 界面截图（里面有学生作业照片，不进公开仓库）
+截图/
