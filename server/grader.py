@@ -321,7 +321,8 @@ def _merge(ra, rb):
     · 题号相同、结论不一致 → 取置信度更高的那一方的结论，置信度打九折
     · 一边拆小问、一边没拆 → 按大题号归组，比整组结论；一致就定稿，不一致取更自信的一组
     · 最终置信度 <0.6     → 退回老师核对（need_review=1）
-    · 整道大题对不上       → 至少一方漏读/多读，整卷退回
+    · 校验方多读出整道大题 → 初判可能漏题，整卷退回
+    · 校验方漏读某道大题   → 只把那一题退回老师，其余照常定稿
 
     返回不一致的题数，用于日志。
     """
@@ -334,8 +335,9 @@ def _merge(ra, rb):
     for it in b_items:
         bgroup.setdefault(_stem(it["no"]), []).append(it)
 
-    if set(agroup) != set(bgroup):
-        # 整道大题都对不上 = 至少一方读错了卷面，整卷都要人看一眼
+    extra_b = [k for k in bgroup if k not in agroup]
+    if extra_b:
+        # 校验方多读出初判没有的大题：初判可能漏题了，整卷都要人看一眼
         for it in a_items:
             it["need_review"] = 1
             it["disagree"] = 1
@@ -343,7 +345,14 @@ def _merge(ra, rb):
 
     disagree = 0
     for key, a_grp in agroup.items():
-        b_grp = bgroup[key]
+        b_grp = bgroup.get(key)
+        if not b_grp:
+            # 只有校验方没读到的题：别的题照常定稿，这一题退回老师
+            for it in a_grp:
+                it["need_review"] = 1
+                it["disagree"] = 1
+            disagree += len(a_grp)
+            continue
         if len(a_grp) == 1 and len(b_grp) == 1:
             it, o = a_grp[0], b_grp[0]
             it["disagree"] = 0

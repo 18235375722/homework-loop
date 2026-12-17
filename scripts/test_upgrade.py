@@ -65,9 +65,17 @@ check("置信度 %.3f 低于 0.6" % its[0]["confidence"], its[0]["confidence"] <
 check("标记退回", its[0]["need_review"] == 1)
 check("标记分歧", its[0]["disagree"] == 1)
 
-print("\n[4] 题数对不上 → 整卷退回")
+print("\n[4] 校验方漏读一题 → 只退那一题，其余照常定稿")
 ra = {"items": [item(1, True, .9), item(2, True, .9)]}
 rb = {"items": [item(1, True, .9)]}
+n = grader._merge(ra, rb)
+check("漏读的那题退回", ra["items"][1]["need_review"] == 1 and ra["items"][1]["disagree"] == 1)
+check("读到的题不跟着退回", ra["items"][0]["need_review"] == 0)
+check("分歧计数只算漏读的题", n == 1, f"n={n}")
+
+print("\n[4b] 校验方多读出一道大题 → 整卷退回")
+ra = {"items": [item(1, True, .9)]}
+rb = {"items": [item(1, True, .9), item(2, True, .9)]}
 grader._merge(ra, rb)
 check("全部退回", all(i["need_review"] == 1 for i in ra["items"]))
 
