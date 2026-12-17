@@ -24,6 +24,18 @@ STATIC = BASE / "static"
 app = FastAPI(title="知芽", docs_url=None, redoc_url=None)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
+
+@app.middleware("http")
+async def no_store(request: Request, call_next):
+    """页面和接口都不让浏览器缓存：公用设备上退出了就是退出了，
+    返回键、后退缓存都不会再带出上一个人的界面。"""
+    resp = await call_next(request)
+    p = request.url.path
+    if p in ("/", "/agent") or p.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        resp.headers["Pragma"] = "no-cache"
+    return resp
+
 db.init()
 
 QUALITY_THRESHOLD = 60      # 低于这个分数不收，转老师
@@ -190,7 +202,8 @@ def login(payload: dict):
 
     token = db.create_session(u["id"])
     r = JSONResponse({"ok": True, "role": u["role"], "name": u["name"]})
-    r.set_cookie("sid", token, httponly=True, max_age=30 * 86400, samesite="lax")
+    # 会话级 Cookie：浏览器关掉就失效，不再记 30 天
+    r.set_cookie("sid", token, httponly=True, samesite="lax", path="/")
     return r
 
 
@@ -198,7 +211,8 @@ def login(payload: dict):
 def logout(request: Request):
     db.drop_session(request.cookies.get("sid", ""))
     r = JSONResponse({"ok": True})
-    r.delete_cookie("sid")
+    r.delete_cookie("sid", path="/")
+    r.headers["Cache-Control"] = "no-store"
     return r
 
 

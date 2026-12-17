@@ -567,8 +567,10 @@ function loginView(){
       <button class="${loginTab==='teacher'?'on':''}" onclick="setLoginTab('teacher')">老师登录</button>
     </div>
     <label class="f"><span>${loginTab==='student'?'学号':'账号'}</span>
-      <input type="text" id="lg-user" placeholder="${loginTab==='student'?'例如 01':'teacher'}"></label>
-    <label class="f"><span>密码</span><input type="password" id="lg-pass" placeholder="密码"></label>
+      <input type="text" id="lg-user" autofocus autocomplete="off" placeholder="${loginTab==='student'?'例如 01':'teacher'}"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();doLogin();}"></label>
+    <label class="f"><span>密码</span><input type="password" id="lg-pass" placeholder="密码"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();doLogin();}"></label>
     <button class="btn red block" onclick="doLogin()">登 录</button>
     <div class="err" id="lg-err"></div>
     <div class="hint">学生账号由老师创建，忘记密码找老师重置。</div>
@@ -591,9 +593,10 @@ function doLogin(){
   }).catch(() => { el.textContent = '连不上服务'; el.style.display='block'; });
 }
 
-function logout(){
-  api('/api/logout').catch(()=>{});
-  S.role = null; S.last = null; S.file = null; render();
+async function logout(){
+  try{ await api('/api/logout', {method:'POST'}); }catch(e){}
+  S.role = null; S.name = ''; S.state = null; S.last = null; S.file = null; S.subId = null;
+  render();
 }
 
 /* ================= 提交 ================= */
@@ -624,7 +627,7 @@ async function boot(){
 
 function render(){
   $('who').innerHTML = S.role
-    ? `${esc(S.name)}<span style="color:#ddd">|</span><span class="link" onclick="logout()">退出</span>` : '';
+    ? `${esc(S.name)}<span style="color:#ddd">|</span><span class="link" onclick="openPwdModal()">改密码</span><span style="color:#ddd">|</span><span class="link" onclick="logout()">退出</span>` : '';
   $('mask').classList.remove('on');
   // 小助教只做成右下角悬浮球，登录页不出现
   $('tutor').classList.toggle('on', !!S.role);
@@ -1344,6 +1347,37 @@ async function savePwd(){
   }catch(e){ toast(e.message); }
 }
 
+/* 学生（和老师）自己改密码：顶栏「改密码」打开 */
+function openPwdModal(){
+  $('modal').innerHTML = `<div class="modal-h"><h3>修改我的密码</h3><div class="spacer"></div>
+      <button class="btn sm" onclick="closeModal()">关闭</button></div>
+    <label class="f"><span>原密码</span><input type="password" id="p-old" placeholder="当前密码"
+      onkeydown="if(event.key==='Enter'){event.preventDefault();saveMyPwd();}"></label>
+    <label class="f"><span>新密码</span><input type="password" id="p-new" placeholder="至少 6 位"
+      onkeydown="if(event.key==='Enter'){event.preventDefault();saveMyPwd();}"></label>
+    <label class="f"><span>确认新密码</span><input type="password" id="p-new2" placeholder="再输一次新密码"
+      onkeydown="if(event.key==='Enter'){event.preventDefault();saveMyPwd();}"></label>
+    <button class="btn red block" onclick="saveMyPwd()">保存新密码</button>
+    <div class="hint" style="margin-top:10px">改完后下次登录用新密码，忘了可以找老师重置。</div>`;
+  $('mask').classList.add('on');
+  setTimeout(() => { const e = $('p-old'); if (e) e.focus(); }, 60);
+}
+
+async function saveMyPwd(){
+  const old = ($('p-old') || {}).value || '';
+  const nw = ($('p-new') || {}).value || '';
+  const n2 = ($('p-new2') || {}).value || '';
+  if (!old || !nw) return toast('原密码和新密码都要填');
+  if (nw.length < 6) return toast('新密码至少 6 位');
+  if (nw !== n2) return toast('两次输入的新密码不一致');
+  try{
+    await api('/api/password', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({old, new:nw})});
+    closeModal();
+    toast('密码已修改，下次登录用新密码');
+  }catch(e){ toast(e.message || '修改失败'); }
+}
+
 async function resetPwd(username){
   const pwd = prompt('给 ' + username + ' 设置新密码', '123456');
   if (!pwd) return;
@@ -1660,11 +1694,11 @@ function openTutor(){
   window.open('/agent', '_blank');
 }
 
-/* 启动 */
+/* 启动：每次进入页面都先回到登录页，不会带出上一个人用过的界面 */
 S.role = null;
 app.innerHTML = loginView();
 initTutor();
-boot();
+addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 </script>
 </body>
 </html>
