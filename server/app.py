@@ -551,6 +551,26 @@ def my_class(request: Request):
     return {"ok": True, **db.class_report()}
 
 
+@app.get("/api/students")
+def students_overview(request: Request, task_id: int = 0):
+    """老师端「全部学生」：所有学生账号 + 本次作业状态，点进去看各自的作业。"""
+    if not need(request, "teacher"):
+        return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
+    task = db.task_by_id(task_id) if task_id else db.active_task()
+    return {"ok": True, "task_id": task["id"] if task else 0,
+            "students": db.student_overview(task["id"] if task else 0)}
+
+
+@app.get("/api/students/{uid}")
+def student_homework(request: Request, uid: int):
+    if not need(request, "teacher"):
+        return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
+    stu = db.student_by_uid(uid)
+    if not stu:
+        return JSONResponse({"ok": False, "error": "没有这个学生"}, status_code=404)
+    return {"ok": True, "student": stu, "subs": db.student_subs(uid)}
+
+
 @app.post("/api/items/{item_id}/similar")
 async def item_similar(request: Request, item_id: int, payload: dict = None):
     """举一反三：围绕这道错题再出 3 道。出过就存下来，不重复花钱。"""

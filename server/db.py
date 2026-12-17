@@ -517,6 +517,52 @@ def students():
     return [dict(r) for r in rows]
 
 
+def student_overview(task_id=0):
+    """老师端「全部学生」名单：每人累计提交/平均分 + 本次作业最新一份的状态。"""
+    c = conn()
+    stus = [dict(r) for r in c.execute(
+        "SELECT id AS uid, username AS no, name FROM users WHERE role='student'").fetchall()]
+    out = []
+    for st in stus:
+        allr = c.execute(
+            "SELECT status, score FROM subs WHERE uid=?", (st["uid"],)).fetchall()
+        scored = [r["score"] for r in allr if r["status"] in ("ok", "check")]
+        cur = None
+        if task_id:
+            cur = c.execute(
+                "SELECT id, status, score, at FROM subs WHERE uid=? AND task_id=? ORDER BY id DESC LIMIT 1",
+                (st["uid"], task_id)).fetchone()
+        out.append({
+            "uid": st["uid"], "no": st["no"], "name": st["name"],
+            "subs": len(allr),
+            "avg": round(sum(scored) / len(scored), 1) if scored else 0,
+            "cur_status": (cur["status"] if cur else "none"),
+            "cur_score": (cur["score"] if cur else 0),
+            "cur_sub": (cur["id"] if cur else 0),
+            "cur_at": (cur["at"] if cur else ""),
+        })
+    c.close()
+    out.sort(key=lambda r: (0, int(r["no"])) if str(r["no"]).isdigit() else (1, str(r["no"])))
+    return out
+
+
+def student_by_uid(uid):
+    c = conn()
+    r = c.execute("SELECT id AS uid, username AS no, name FROM users WHERE id=? AND role='student'", (uid,)).fetchone()
+    c.close()
+    return dict(r) if r else None
+
+
+def student_subs(uid):
+    """某个学生的全部作业记录（跨作业），最新的在前。"""
+    c = conn()
+    rows = c.execute(
+        "SELECT s.*, COALESCE(t.title,'') AS task_title, COALESCE(t.subject,'') AS subject "
+        "FROM subs s LEFT JOIN tasks t ON t.id=s.task_id WHERE s.uid=? ORDER BY s.id", (uid,)).fetchall()
+    c.close()
+    return sorted(_with_attempt(rows), key=lambda r: -r["id"])
+
+
 def set_note(sid, note):
     c = conn()
     c.execute("UPDATE subs SET note=? WHERE id=?", (note, sid))

@@ -970,8 +970,9 @@ function teacherView(){
     <div class="tabs">
       <button class="tab ${S.tab==='all'?'on':''}" onclick="setTab('all')">全部提交</button>
       <button class="tab ${S.tab==='todo'?'on':''}" onclick="setTab('todo')">待处理${blur+check?' '+blur+check:''}</button>
+      <button class="tab ${S.tab==='students'?'on':''}" onclick="setTab('students')">全部学生</button>
     </div>
-    ${listView(S.tab==='todo' ? subs.filter(s=>s.status!=='ok') : subs)}`}
+    ${S.tab==='students' ? studentsTabView() : listView(S.tab==='todo' ? subs.filter(s=>s.status!=='ok') : subs)}`}
   </div>`;
 }
 
@@ -980,9 +981,102 @@ async function setTab(t){
   if (t === 'class'){
     render();
     try{ S.cls = await api('/api/class'); }catch(e){ toast(e.message); }
+    render();
+    return;
+  }
+  if (t === 'students'){
+    S.selStu = null; S.stuSubs = null; S.stuInfo = null;
+    render();
+    await loadStudentsTab();
+    return;
   }
   render();
 }
+
+/* ---------------- 全部学生：点进去看每个学生的作业 ---------------- */
+async function loadStudentsTab(){
+  try{
+    const j = await api('/api/students' + (S.tid ? '?task_id=' + S.tid : ''));
+    S.stuList = j.students || [];
+  }catch(e){ toast(e.message); S.stuList = []; }
+  if (S.tab === 'students') render();
+}
+function reloadStudentsTab(){ S.stuList = null; render(); loadStudentsTab(); }
+
+function studentsTabView(){
+  if (S.selStu){
+    if (!S.stuSubs){
+      setTimeout(openStuHomework, 0, S.selStu);
+      return `<div class="card"><div class="empty">正在打开该同学的作业…</div></div>`;
+    }
+    const d = S.stuInfo || {name:'', no:''}, subs = S.stuSubs || [];
+    const scored = subs.filter(s=>s.status==='ok'||s.status==='check').map(s=>s.score);
+    const avg = scored.length ? (scored.reduce((a,b)=>a+b,0)/scored.length).toFixed(1) : 0;
+    const rows = subs.map(s=>`<tr>
+      <td>${esc(s.task_title || '（已删除的作业）')}</td>
+      <td class="muted">第 ${s.attempt||1} 次</td>
+      <td>${s.photo?`<img class="thumb clickable" src="/uploads/${s.photo}" alt="点开放大" onclick="viewPhoto('/uploads/${s.photo}')">`:'<span class="nopic"></span>'}</td>
+      <td class="muted">${s.quality}</td>
+      <td>${statusTag(s)}</td>
+      <td>${s.status==='ok'||s.status==='check'?`<span class="score ${s.score>=80?'hi':''}">${s.score}</span>`:'<span class="muted">—</span>'}</td>
+      <td class="muted">${esc(s.at)}</td>
+      <td><a class="link" onclick="openSub(${s.id})">查看</a></td>
+    </tr>`).join('');
+    return `<div class="card">
+      <div class="row">
+        <div><h3 style="font-size:16px">${esc(d.name)} 的作业 <span class="muted mono" style="font-size:12.5px;font-weight:400">学号 ${esc(d.no)}</span></h3>
+          <div class="muted" style="margin-top:4px">共提交 ${subs.length} 次 · 平均分 ${avg}</div></div>
+        <div class="spacer"></div>
+        <a class="link" onclick="closeStuHomework()">← 返回全部学生</a>
+      </div>
+    </div>
+    <div class="card">${subs.length ? `<table class="t">
+      <thead><tr><th>作业</th><th>次数</th><th>照片</th><th>清晰度</th><th>状态</th><th>得分</th><th>时间</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table>` : `<div class="empty">这位同学还没有交过作业</div>`}</div>`;
+  }
+  if (!S.stuList){
+    setTimeout(loadStudentsTab, 0);
+    return `<div class="card"><div class="empty">正在读取学生名单…</div></div>`;
+  }
+  const rows = S.stuList;
+  if (!rows.length) return `<div class="card"><div class="empty">还没有学生账号，去「我的班级 → 管理账号」添加</div></div>`;
+  return `<div class="card">
+    <div class="row">
+      <div><b>全部学生</b> <span class="muted">共 ${rows.length} 人 · 点任意一位看他的作业</span></div>
+      <div class="spacer"></div>
+      <button class="btn sm" onclick="reloadStudentsTab()">刷新</button>
+    </div>
+    <table class="t" style="margin-top:8px">
+      <thead><tr><th>学号</th><th>姓名</th><th>本次作业</th><th>本次得分</th><th>累计提交</th><th>平均分</th><th></th></tr></thead>
+      <tbody>${rows.map(s=>`<tr style="cursor:pointer" onclick="openStuHomework(${s.uid})">
+        <td class="mono">${esc(s.no)}</td>
+        <td>${esc(s.name)}</td>
+        <td>${s.cur_status==='none'?'<span class="tag">未交</span>':statusTag({status:s.cur_status, verify:''})}</td>
+        <td>${s.cur_status==='ok'||s.cur_status==='check'?`<span class="score ${s.cur_score>=80?'hi':''}">${s.cur_score}</span>`:'<span class="muted">—</span>'}</td>
+        <td class="muted">${s.subs} 次</td>
+        <td class="muted">${s.avg}</td>
+        <td><a class="link">查看作业 →</a></td>
+      </tr>`).join('')}</tbody>
+    </table>
+  </div>`;
+}
+
+async function openStuHomework(uid){
+  if (window._stuLoading === uid) return;
+  window._stuLoading = uid;
+  S.selStu = uid;
+  S.stuInfo = (S.stuList || []).find(x => x.uid === uid) || S.stuInfo || null;
+  S.stuSubs = null;
+  render();
+  try{
+    const j = await api('/api/students/' + uid);
+    if (S.selStu !== uid) return;
+    S.stuInfo = j.student; S.stuSubs = j.subs || [];
+  }catch(e){ toast(e.message); S.selStu = null; S.stuSubs = null; }
+  window._stuLoading = 0;
+  render();
+}
+function closeStuHomework(){ S.selStu = null; S.stuSubs = null; S.stuInfo = null; render(); }
 
 function listView(rows){
   if (!rows.length) return `<div class="card"><div class="empty">暂无提交</div></div>`;
