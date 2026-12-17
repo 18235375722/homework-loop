@@ -604,10 +604,18 @@ async function boot(){
     S.tid = st.task ? st.task.id : 0;
     S.tab = 'all';
     render();
-    // 学生：网络断过、或刷新了页面，只要还有一份在批改，就接着轮询
+    // 学生：网络断过、或刷新了页面，只要还有一份在批改/复核，就接着轮询
     if (st.role === 'student'){
-      const g = (st.subs || []).find(x => x.status === 'grading');
-      if (g){ S.last = {id:g.id, status:'grading', at:g.at, photo:g.photo, score:0}; render(); pollSub(g.id); }
+      const g = (st.subs || []).find(x => x.status === 'grading' || x.verify === 'pending');
+      if (g){
+        if (g.status === 'grading'){
+          S.last = {id:g.id, status:'grading', at:g.at, photo:g.photo, score:0};
+        } else {
+          try{ S.last = (await api('/api/subs/' + g.id)).sub; }catch(e){}
+        }
+        render();
+        pollSub(g.id);
+      }
     }
   }catch(e){
     S.role = null; render();
@@ -631,6 +639,7 @@ function render(){
 /* ---------------- 学生端 ---------------- */
 function statusTag(s){
   if (s.status === 'grading') return '<span class="tag">批改中</span>';
+  if (s.verify === 'pending') return '<span class="tag">复核中</span>';
   if (s.status === 'blur') return '<span class="tag red">需重拍</span>';
   if (s.status === 'check') return '<span class="tag">待老师确认</span>';
   if (s.status === 'error') return '<span class="tag red">批改失败</span>';
@@ -844,12 +853,17 @@ async function pollSub(sid){
     }
     if (!sub) continue;
 
+    const prev = S.last;
     S.last = sub;
-    if (sub.status !== 'grading'){
+    if (sub.status !== 'grading' && sub.verify !== 'pending'){
       S.subId = null;
       render();
       refreshState();                      // 同步「我的提交」列表
       return;
+    }
+    // 初判已出分、后台还在复核：先把分数显示出来，继续等复核结果
+    if (sub.status !== 'grading' && (!prev || prev.verify !== sub.verify || prev.score !== sub.score || prev.status !== sub.status)){
+      render();
     }
     // 还在批：只更新按钮上的秒数，不重绘整页（避免页面闪烁）
     const b = $('grading-btn') || $('sub-btn');
@@ -881,6 +895,7 @@ function resultCard(s){
       <div class="spacer"></div>
       <div class="muted" style="text-align:right">答对 ${right} / ${items.length} 题</div>
     </div>
+    ${s.verify === 'pending' ? `<div class="msg info" style="margin-top:12px"><b>分数已经出来了</b>后台还在复核，个别题如果改判，分数会自动微调，不用刷新。</div>` : ''}
     ${s.summary?`<div class="sum"><b>老师评语</b>${nl(s.summary)}</div>`:''}
     ${s.status === 'check' ? `<div class="msg info" style="margin-top:16px"><b>有题目老师会再看一眼</b>${esc(s.note)}，分数可能微调。</div>` : ''}
     <div class="hr"></div>
@@ -906,6 +921,12 @@ function teacherView(){
   const blur = subs.filter(s => s.status === 'blur').length;
   const check = subs.filter(s => s.status === 'check').length;
   const done = subs.filter(s => s.status === 'ok' || s.status === 'check').length;
+
+  // 有作业还在后台复核：每 4 秒自己刷新一次，复核完自动停
+  if (subs.some(s => s.verify === 'pending')){
+    clearTimeout(window._verT);
+    window._verT = setTimeout(() => refreshState(S.tid), 4000);
+  }
 
   return `<div class="wrap">
     <div class="card">

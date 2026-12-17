@@ -331,44 +331,69 @@ async def change_password(request: Request, payload: dict):
     return {"ok": True}
 
 
+def _verdict(kept, blur_n=0):
+    """按逐题结果算状态、分数、给老师看的备注。"""
+    total = len(kept)
+    right = sum(1 for i in kept if i["correct"])
+    score = round(right / total * 100) if total else 0
+    # 退回老师的只有一种情况：定稿置信度不到 60%
+    low = [i["no"] for i in kept if i.get("need_review") or i["confidence"] < CONF_THRESHOLD]
+    # 两模型判读不同、但已按高置信度定稿的题：只提示，不退
+    split = [i["no"] for i in kept if i.get("disagree") and i["no"] not in low]
+    status = "check" if low else "ok"
+    parts = []
+    if low:
+        parts.append(f"第 {'、'.join(low)} 题把握不足六成，请老师核定")
+    if split:
+        parts.append(f"另有 {len(split)} 题两个模型判读不同，已按把握大的一方定稿")
+    if blur_n:
+        parts.append(f"另有 {blur_n} 处内容看不清，未计分")
+    return status, score, "；".join(parts)
+
+
 def _grade_job(sid: int, raw: bytes, media_type: str, text: str,
                answer_text: str, ans_photo: bytes | None):
-    """后台批改线程。
+    """后台批改线程：两段式。
 
-    为什么放线程里：调模型要 20~60 秒，公网穿透的连接扛不住这么久的等待，
-    如果让请求一直挂着，学生端就会永远停在「批改中」。
-    所以接口先落库、立刻回话，批完再把结果写进数据库，前端轮询取。
+    第一段主力模型先判（7~8 秒），结果立刻落库，学生不用等；
+    第二段校验模型在后台复核，有分歧再把逐题结论写回来（verify='pending' → ''）。
     """
     try:
-        res = grader.grade_checked(raw or None, media_type, text, answer_text, ans_photo)
-        items = res["items"]
-        # 置信度极低（<0.3）的多半是照片边缘残缺、模型硬猜的题：不计分，只如实告诉她
-        blur = [i["no"] for i in items if i["confidence"] < BLUR_CONF]
-        kept = [i for i in items if i["confidence"] >= BLUR_CONF] or items
-        res["items"] = kept
-
-        db.add_items(sid, kept)
-        total = len(kept)
-        right = sum(1 for i in kept if i["correct"])
-        score = round(right / total * 100) if total else 0
-        # 退回老师的只有一种情况：定稿置信度不到 60%
-        low = [i["no"] for i in kept if i["need_review"] or i["confidence"] < CONF_THRESHOLD]
-        # 两模型判读不同、但已按高置信度定稿的题：只提示，不退
-        split = [i["no"] for i in kept if i.get("disagree") and i["no"] not in low]
-        status = "check" if low else "ok"
-        parts = []
-        if low:
-            parts.append(f"第 {'、'.join(low)} 题把握不足六成，请老师核定")
-        if split:
-            parts.append(f"另有 {len(split)} 题两个模型判读不同，已按把握大的一方定稿")
-        note = "；".join(parts)
-        if blur:
-            note = (note + "；" if note else "") + f"另有 {len(blur)} 处内容看不清，未计分"
-        db.set_sub_result(sid, status, score, note, res["summary"])
+        res, ctx = grader.grade_primary(raw or None, media_type, text, answer_text, ans_photo)
     except grader.GraderError as e:
         db.set_sub_result(sid, "error", 0, f"批改失败：{e}", "")
+        return
     except Exception as e:                                    # 兜底：别让单份作业把线程弄死
         db.set_sub_result(sid, "error", 0, f"批改异常：{e}", "")
+        return
+
+    items = res["items"]
+    # 置信度极低（<0.3）的多半是照片边缘残缺、模型硬猜的题：不计分，只如实告诉她
+    blur = [i["no"] for i in items if i["confidence"] < BLUR_CONF]
+    kept = [i for i in items if i["confidence"] >= BLUR_CONF] or items
+    kept_nos = {str(i["no"]) for i in kept}
+    status, score, note = _verdict(kept, len(blur))
+    db.add_items(sid, kept)
+    db.set_sub_result(sid, status, score, note, res["summary"])
+
+    if not ctx.get("verify_model"):
+        return
+    db.set_verify(sid, "pending")
+    try:
+        vr = grader.grade_verify(ctx)
+    except Exception as e:
+        print(f"[批改] 复核异常：{e}", flush=True)
+        vr = None
+    if not vr:
+        db.set_verify(sid, "")
+        return
+    merged = [it for it in vr["items"] if str(it["no"]) in kept_nos] or vr["items"]
+    status, score, note = _verdict(merged, len(blur))
+    try:
+        db.apply_verify(sid, merged, status, score, note)
+    except Exception as e:
+        print(f"[批改] 复核结果写回失败：{e}", flush=True)
+        db.set_verify(sid, "")
 
 
 # ---------------- 提交与批改 ----------------

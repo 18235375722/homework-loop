@@ -117,6 +117,9 @@ def init():
     scols = [r[1] for r in c.execute("PRAGMA table_info(subs)")]
     if "summary_edited" not in scols:
         c.execute("ALTER TABLE subs ADD COLUMN summary_edited INTEGER DEFAULT 0")
+    if "verify" not in scols:
+        # 双模型两段式：初判出分后先给结果，verify='pending' 表示校验模型还在后台复核
+        c.execute("ALTER TABLE subs ADD COLUMN verify TEXT DEFAULT ''")
     if not c.execute("SELECT 1 FROM users WHERE role='teacher'").fetchone():
         c.execute(
             "INSERT INTO users(role,username,name,pwd,created) VALUES('teacher','teacher','班主任',?,?)",
@@ -125,6 +128,8 @@ def init():
     # 上次进程被直接关掉时，可能留下卡在「批改中」的记录；启动时统一收尾，
     # 否则页面会一直显示批改中。
     c.execute("UPDATE subs SET status='error', note='批改被中断，请重新提交' WHERE status='grading'")
+    # 后台复核没跑完就重启了：初判结果已经落库，直接当作复核结束
+    c.execute("UPDATE subs SET verify='' WHERE verify='pending'")
     c.commit()
     c.close()
 
@@ -297,6 +302,39 @@ def set_sub_result(sid, status, score, note, summary):
         "UPDATE subs SET status=?,score=?,note=?,summary=? WHERE id=?",
         (status, score, note, summary, sid),
     )
+    c.commit()
+    c.close()
+
+
+def set_verify(sid, state: str):
+    """标记这份作业是否还在等后台复核（'pending' / ''）。"""
+    c = conn()
+    c.execute("UPDATE subs SET verify=? WHERE id=?", (state or "", sid))
+    c.commit()
+    c.close()
+
+
+def apply_verify(sid, items, status, score, note):
+    """把后台复核后的逐题结论写回数据库（老师已经改判过的题不动）。"""
+    c = conn()
+    rows = c.execute("SELECT id, no, fixed FROM items WHERE sub_id=? ORDER BY seq", (sid,)).fetchall()
+    by_no = {str(r["no"]): (r["id"], r["fixed"]) for r in rows}
+    for it in items:
+        hit = by_no.get(str(it.get("no")))
+        if not hit:
+            continue
+        iid, fixed = hit
+        if fixed:
+            continue
+        c.execute(
+            "UPDATE items SET correct=?, correct_answer=?, error_type=?, analysis=?,"
+            " conf=?, disagree=?, need_review=? WHERE id=?",
+            (1 if it.get("correct") else 0, it.get("correct_answer", ""), it.get("error_type", ""),
+             it.get("analysis", ""), float(it.get("confidence", 1) or 0),
+             1 if it.get("disagree") else 0, 1 if it.get("need_review") else 0, iid),
+        )
+    c.execute("UPDATE subs SET status=?, score=?, note=?, verify='' WHERE id=?",
+              (status, score, note, sid))
     c.commit()
     c.close()
 

@@ -7,6 +7,7 @@ import base64
 import json
 import re
 import socket
+import time
 import urllib.error
 import urllib.request
 
@@ -302,54 +303,104 @@ def _pool_grade(messages):
 REVIEW_CONF = 0.60   # 定稿置信度低于这个值 → 退回老师核对
 
 
+def _stem(no):
+    """把题号归到「大题号」：16(4)① / 16(4)② / 16(4)a 都归成 16(4)。
+    两个模型拆小问的粗细经常不一样，按大题号对齐才不会整卷作废。"""
+    s = str(no or "").strip()
+    s = s.replace("（", "(").replace("）", ")").replace("．", ".").replace(" ", "")
+    s = re.sub(r"[①-⑳]+$", "", s)          # 末尾圈号
+    s = re.sub(r"[-_]\d+$", "", s)          # 重号后缀 -2
+    s = re.sub(r"[A-Za-z]$", "", s)         # 17(4)a
+    return s
+
+
 def _merge(ra, rb):
     """两份逐题结果对齐，按「一致就定稿、不一致取更自信那份」合成一份最终结论。
 
-    · 结论一致        → 直接出答案，置信度取两者较低的那个（保守）
-    · 结论不一致      → 取置信度更高的那一方的结论出答案，置信度打九折
-    · 最终置信度 <0.6 → 退回老师核对（need_review=1）
-    · 题数对不上      → 至少一方读错了卷面，整卷退回
+    · 题号相同、结论一致   → 直接出答案，置信度取两者较低的那个（保守）
+    · 题号相同、结论不一致 → 取置信度更高的那一方的结论，置信度打九折
+    · 一边拆小问、一边没拆 → 按大题号归组，比整组结论；一致就定稿，不一致取更自信的一组
+    · 最终置信度 <0.6     → 退回老师核对（need_review=1）
+    · 整道大题对不上       → 至少一方漏读/多读，整卷退回
 
     返回不一致的题数，用于日志。
     """
-    bmap = {}
-    for it in rb["items"]:
-        bmap.setdefault(str(it["no"]).strip(), it)
+    a_items = ra["items"]
+    b_items = rb["items"]
 
-    if len(ra["items"]) != len(rb["items"]):
-        # 题数都不一样 = 至少一方读错了卷面，整卷都要人看一眼
-        for it in ra["items"]:
+    agroup, bgroup = {}, {}
+    for it in a_items:
+        agroup.setdefault(_stem(it["no"]), []).append(it)
+    for it in b_items:
+        bgroup.setdefault(_stem(it["no"]), []).append(it)
+
+    if set(agroup) != set(bgroup):
+        # 整道大题都对不上 = 至少一方读错了卷面，整卷都要人看一眼
+        for it in a_items:
             it["need_review"] = 1
             it["disagree"] = 1
-        return len(ra["items"])
+        return len(a_items)
 
     disagree = 0
-    for it in ra["items"]:
-        it["disagree"] = 0
-        o = bmap.get(str(it["no"]).strip())
-        if o is None:
-            it["need_review"] = 1
-            it["disagree"] = 1
-            disagree += 1
+    for key, a_grp in agroup.items():
+        b_grp = bgroup[key]
+        if len(a_grp) == 1 and len(b_grp) == 1:
+            it, o = a_grp[0], b_grp[0]
+            it["disagree"] = 0
+            ca, cb = float(it["confidence"]), float(o["confidence"])
+            if bool(o["correct"]) == bool(it["correct"]):
+                it["need_review"] = 1 if min(ca, cb) < REVIEW_CONF else 0
+                it["confidence"] = min(ca, cb)
+            else:
+                disagree += 1
+                it["disagree"] = 1
+                win = it if ca >= cb else o
+                it["correct"] = bool(win["correct"])
+                it["correct_answer"] = win.get("correct_answer") or it["correct_answer"]
+                it["error_type"] = "" if it["correct"] else (win.get("error_type") or "未作答")
+                if win.get("analysis"):
+                    it["analysis"] = win["analysis"]
+                it["confidence"] = round(max(ca, cb) * 0.9, 2)
+                it["need_review"] = 1 if it["confidence"] < REVIEW_CONF else 0
             continue
 
-        ca, cb = float(it["confidence"]), float(o["confidence"])
-        if bool(o["correct"]) == bool(it["correct"]):
-            # 一致：两个都看对了才敢定稿，取低的那份置信度
-            it["need_review"] = 1 if min(ca, cb) < REVIEW_CONF else 0
-            it["confidence"] = min(ca, cb)
+        # 拆法不同：把整组当成一题来比
+        a_ok = all(i["correct"] for i in a_grp)
+        b_ok = all(i["correct"] for i in b_grp)
+        ca = min(float(i["confidence"]) for i in a_grp)
+        cb = min(float(i["confidence"]) for i in b_grp)
+        if a_ok == b_ok:
+            conf = round(min(ca, cb), 2)
+            for it in a_grp:
+                it["disagree"] = 0
+                it["confidence"] = round(min(float(it["confidence"]), conf), 2)
+                it["need_review"] = 1 if it["confidence"] < REVIEW_CONF else 0
         else:
-            # 不一致：谁更自信听谁的，置信度乘以 0.9 表示仍有分歧
             disagree += 1
-            it["disagree"] = 1
-            win = it if ca >= cb else o
-            it["correct"] = bool(win["correct"])
-            it["correct_answer"] = win.get("correct_answer") or it["correct_answer"]
-            it["error_type"] = "" if it["correct"] else (win.get("error_type") or "未作答")
-            if win.get("analysis"):
-                it["analysis"] = win["analysis"]
-            it["confidence"] = round(max(ca, cb) * 0.9, 2)
-            it["need_review"] = 1 if it["confidence"] < REVIEW_CONF else 0
+            conf = round(max(ca, cb) * 0.9, 2)
+            win_a = ca >= cb
+            if not win_a:
+                if len(b_grp) > 1:
+                    # 校验方拆得更细：取整组结论，答案拼起来给老师看
+                    ans = "；".join(x.get("correct_answer", "") for x in b_grp if x.get("correct_answer"))
+                    err = next((x.get("error_type") for x in b_grp if x.get("error_type")), "") or "未作答"
+                    ana = next((x.get("analysis") for x in b_grp if x.get("analysis")), "")
+                else:
+                    w = b_grp[0]
+                    ans = w.get("correct_answer") or ""
+                    err = w.get("error_type") or "未作答"
+                    ana = w.get("analysis") or ""
+                for it in a_grp:
+                    it["correct"] = bool(b_ok if len(b_grp) > 1 else b_grp[0]["correct"])
+                    if ans:
+                        it["correct_answer"] = ans[:80]
+                    it["error_type"] = "" if it["correct"] else err[:10]
+                    if ana:
+                        it["analysis"] = ana[:160]
+            for it in a_grp:
+                it["disagree"] = 1
+                it["confidence"] = conf
+                it["need_review"] = 1 if conf < REVIEW_CONF else 0
     return disagree
 
 
@@ -360,75 +411,78 @@ def grade(photo: bytes | None, media_type: str, text: str | None,
     return _pool_grade(messages)
 
 
-def grade_checked(photo: bytes | None, media_type: str, text: str | None,
-                  answer_text: str = "", answer_photo: bytes | None = None) -> dict:
-    """双模型交叉判题（参赛版主入口）。
+def grade_primary(photo: bytes | None, media_type: str, text: str | None,
+                  answer_text: str = "", answer_photo: bytes | None = None):
+    """第一段：主力模型先判，尽快出分（7~8 秒）。
 
-    两个模型并行读同一张卷：
-      · 逐题结论一致 → 直接定稿，置信度取较低的那个（保守）
-      · 结论不一致   → 取置信度更高那一方的结论出答案，置信度打九折
-      · 定稿置信度 <0.6 → 该题标 need_review，退回老师核对
-
-    返回 {"items", "summary", "dual", "disagree", "review", "model", "seconds"}
+    返回 (第一次结果, 复核上下文 ctx)。ctx 交给 grade_verify 在后台复核用；
+    拿不到校验模型时 ctx["verify_model"] 为空，不需要复核。
     """
     if not config.READY:
         raise GraderError("服务端未配置密钥")
-    import time as _t
-    from concurrent.futures import ThreadPoolExecutor
-
-    t0 = _t.time()
+    t0 = time.time()
     messages = _build_messages(photo, media_type, text, answer_text, answer_photo)
     pool = list(config.MODEL_POOL or [config.MODEL])
     a = current_model()
     b = _verify_model(a, pool)
 
+    model_used = a
+    try:
+        ra = _judge(a, messages)
+    except Exception as e:
+        print(f"[批改] 主力 {a} 失败（{e}），改用备用模型", flush=True)
+        ra = _pool_grade(messages)
+        model_used = current_model()
+        if model_used == b:
+            b = ""            # 备用模型已经在当主力了，不用自己复核自己
+
+    for it in ra["items"]:
+        it["disagree"] = 0
+        it["need_review"] = 1 if float(it["confidence"]) < REVIEW_CONF else 0
+
+    res = {"items": ra["items"], "summary": ra["summary"], "dual": False,
+           "disagree": 0, "review": sum(1 for it in ra["items"] if it["need_review"]),
+           "model": model_used, "verify_model": b, "seconds": round(time.time() - t0, 1)}
+    ctx = {"messages": messages, "primary": ra, "primary_model": model_used, "verify_model": b}
+    print(f"[批改] {model_used} 初判 {res['seconds']}s，{len(res['items'])} 题"
+          + (f"，后台复核：{b}" if b else ""), flush=True)
+    return res, ctx
+
+
+def grade_verify(ctx):
+    """第二段：校验模型在后台复核，慢一点没关系。
+
+    返回合并后的 {items, disagree, review, seconds}；校验失败返回 None（保留初判结果）。
+    """
+    b = ctx.get("verify_model") or ""
+    ra = ctx["primary"]
     if not b:
-        r = _pool_grade(messages)
-        r.update(dual=False, disagree=0, model=a, seconds=round(_t.time() - t0, 1))
-        return r
-
-    ra = rb = None
-    ea = eb = None
-    with ThreadPoolExecutor(max_workers=2) as ex:
-        fa = ex.submit(_judge, a, messages)
-        fb = ex.submit(_judge, b, messages)
-        try:
-            ra = fa.result()
-        except Exception as e:
-            ea = e
-        try:
-            rb = fb.result()
-        except Exception as e:
-            eb = e
-
-    if ra is None and rb is None:
-        # 两个都不行：退回池子再试一圈（池里可能还有第三个模型）
-        r = _pool_grade(messages)
-        r.update(dual=False, disagree=0, model=a, seconds=round(_t.time() - t0, 1))
-        return r
-
-    if ra is None:                     # 主模型挂了，副模型顶上
-        print(f"[批改] 主力 {a} 失败（{ea}），改用 {b} 单模型判定", flush=True)
-        ra, rb = rb, None
-        model_used = b
-    else:
-        model_used = a
-
-    if rb is None:
-        disagree = 0
-        for it in ra["items"]:
-            it.setdefault("need_review", 0)
-            it.setdefault("disagree", 0)
-        print(f"[批改] 副模型 {b} 失败（{eb}），本次单模型判定", flush=True)
-    else:
-        disagree = _merge(ra, rb)
-
+        return None
+    t0 = time.time()
+    try:
+        rb = _judge(b, ctx["messages"])
+    except Exception as e:
+        print(f"[批改] 复核模型 {b} 失败（{e}），保留初判结果", flush=True)
+        return None
+    disagree = _merge(ra, rb)
     review = sum(1 for it in ra["items"] if it.get("need_review"))
-    ra.update(dual=rb is not None, disagree=disagree, review=review, model=model_used,
-              seconds=round(_t.time() - t0, 1))
-    print(f"[批改] {model_used} + {b if rb is not None else '-'} "
-          f"{ra['seconds']}s，{len(ra['items'])} 题，不一致 {disagree} 题，退回 {review} 题", flush=True)
-    return ra
+    sec = round(time.time() - t0, 1)
+    print(f"[批改] 复核完成 {ctx['primary_model']} + {b} {sec}s，不一致 {disagree} 题，退回 {review} 题", flush=True)
+    return {"items": ra["items"], "disagree": disagree, "review": review, "seconds": sec}
+
+
+def grade_checked(photo: bytes | None, media_type: str, text: str | None,
+                  answer_text: str = "", answer_photo: bytes | None = None) -> dict:
+    """同步版双模型交叉判题（保留给测试和脚本用）。
+
+    主流程已改成两段：先 grade_primary 立刻出分，再 grade_verify 后台复核。
+    """
+    res, ctx = grade_primary(photo, media_type, text, answer_text, answer_photo)
+    vr = grade_verify(ctx)
+    if vr:
+        res.update(items=vr["items"], disagree=vr["disagree"], review=vr["review"],
+                   dual=True, seconds=round(res["seconds"] + vr["seconds"], 1))
+    return res
 
 
 SIMILAR_PROMPT = """学生在下面这道题上答错了。请围绕同一个考点，出 3 道举一反三的练习题，帮他真正掌握。

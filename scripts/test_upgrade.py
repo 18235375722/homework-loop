@@ -83,6 +83,7 @@ cols_subs = {r[1] for r in c.execute("PRAGMA table_info(subs)")}
 c.close()
 check("items.disagree 存在", "disagree" in cols_items)
 check("subs.summary_edited 存在", "summary_edited" in cols_subs)
+check("subs.verify 存在", "verify" in cols_subs)
 
 # ---------- 3. 评语编辑接口 ----------
 print("\n[7] 评语编辑接口")
@@ -177,6 +178,19 @@ if target_item:
     check("只调用了一次模型", called["n"] == 1, f"call={called['n']}")
     check("缓存写进库里", bool(db.item_by_id(target_item)["similar"]))
     check("别的学生不能用", stu2.post(f"/api/items/{target_item}/similar", json={}).status_code == 403)
+
+print("\n[12] 小问拆分方式不同也能对齐：17(4) vs 17(4)①/②")
+n, its = run_merge([item("17(4)", True, .9)],
+                   [item("17(4)①", True, .9), item("17(4)②", True, .8)])
+check("整组结论一致 → 不算分歧", n == 0, f"n={n}")
+check("置信度取整组较低", abs(its[0]["confidence"] - .8) <= .01, its[0]["confidence"])
+check("一致就不退回", its[0]["need_review"] == 0)
+n, its = run_merge([item("17(4)", True, .9)],
+                   [item("17(4)①", False, .8), item("17(4)②", True, .8)])
+check("整组结论不同 → 记 1 处分歧", n == 1, f"n={n}")
+check("取更自信的初判（判对）", its[0]["correct"] is True)
+check("置信度打九折", abs(its[0]["confidence"] - .81) <= .01, its[0]["confidence"])
+check("仍达 60% 不退回", its[0]["need_review"] == 0)
 
 print("\n" + "=" * 46)
 print(f"通过 {len(ok)} 项，失败 {len(bad)} 项")
