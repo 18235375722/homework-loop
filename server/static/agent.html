@@ -492,7 +492,7 @@ async function send(){
   try{
     const resp = await fetch('/api/agent/stream', {
       method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin',
-      body: JSON.stringify({messages: payload, model: S.model})
+      body: JSON.stringify({messages: payload, model: S.model, view:S.view})
     });
     if (!resp.ok || !resp.body){
       let e = '连接失败';
@@ -580,7 +580,8 @@ async function boot(){
   catch(e){ renderLogin(); return; }
 
   S.role = cfg.role;
-  LS = 'hw_agent_v4_' + cfg.uid;
+  S.view=cfg.view;
+  LS = 'hw_agent_v4_' + cfg.uid+(S.view[1]===1&&!S.view[2]?'':'_'+S.view[1]+'_'+S.view[2]);
   S.models = cfg.models || [];
   S.model = cfg.default || (S.models[0] || {}).key;
   $('who').textContent = cfg.name + ' · ' + (cfg.role === 'teacher' ? '老师' : '学生');

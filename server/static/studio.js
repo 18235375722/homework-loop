@@ -38,6 +38,7 @@ function lessonPanel(){
       <button onclick="setTab('todo')"><span>待核定题目</span><b class="amber">${q.pending} 题 ›</b></button>
       <button onclick="setTab('quality')"><span>${todo?'处理中 · 含排队':'抽检一致率'}</span><b>${todo?todo+' 份':rate(q.agreement)} ›</b></button>
     </section></div>
+    ${d.example&&S.state.task?.paper?`<button class="reviewLink" onclick="openLesson(${d.example.id},true)"><span>${icon('seed')} 同组纠错追踪 · ${esc(d.example.point)}</span><span>查看三轮模拟结果 →</span></button>`:''}
     ${d.lessons.length?`<section class="card lessons"><div class="row"><h3>讲评与复测</h3><span class="muted">可直接登记纸笔结果</span></div>
     ${d.lessons.map(l=>`<button class="lessonRow" onclick="openLesson(${l.id})"><span><b>${esc(l.point)}</b><small>${esc(l.published)}</small></span><progress value="${l.done}" max="${l.n}"></progress><span>当堂 ${l.done}/${l.n}　›</span></button>`).join('')}</section>`:''}
     ${heatView(d)}`;
@@ -98,12 +99,13 @@ async function saveTrial(e){
 }
 function saveReport(){
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([JSON.stringify({task:S.state.task?.title,at:new Date().toISOString(),quality:S.desk.quality,week:S.desk.week},null,2)],{type:'application/json'}));
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({room:S.state.view?.roomName,subject:S.state.view?.subject,task:S.state.task?.title,at:new Date().toISOString(),quality:S.desk.quality,week:S.desk.week},null,2)],{type:'application/json'}));
   a.download='知芽-评测与周报.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 function weekView(w){
-  return `<section class="card report" id="weekSheet"><div class="row"><h3>知芽 · 教学周报</h3><div class="spacer"></div>
+  return `<section class="card report" id="weekSheet"><div class="row"><h3>知芽 · 教学周报　${esc(S.state.view?.roomName)} ${esc(S.state.view?.subject)}</h3><div class="spacer"></div>
     <button class="btn sm" onclick="loadDesk()">更新</button><button class="btn red" onclick="window.print()">打印 / 存 PDF</button></div>
+    ${S.state.view?.room===2?'<p>含模拟测验与复测记录，仅供演示。</p>':''}
     <p>${w.start} 至 ${w.end}　·　全班近七天已定稿作业，每人每项取最近一次有效提交</p>
     ${kpis([['参与人数',w.people,'人'],['作业',w.tasks,'项'],['定稿',w.subs,'份'],['平均分',w.average,'百分制']])}
     <h3>本周教学观察</h3><p>${w.subjects.map(([k,n])=>esc(k)+' '+n+' 份').join('　')||'暂无定稿数据'}</p>
@@ -142,7 +144,7 @@ function releaseBatch(){
   batch=[];
 }
 function openBatch(){
-  if(!S.state.students.length)return openAccountModal();
+  if(!S.state.students.length)return S.state.view?.admin?openAccountModal():toast("请管理教师先添加学生");
   releaseBatch();
   panel('批量收卷 · '+S.state.task.title,`<div class="drop">
     <div>${icon('camera')}</div><b>每张照片对应一位学生的一页作业</b>
@@ -279,7 +281,7 @@ function matched(l,step){
     hits:group.filter(s=>s.history[step].correct).length};
 }
 let lesson=null;
-async function openLesson(id){
+async function openLesson(id,showChart=false){
   const session=S;
   try{
     const l=await api('/api/lesson/'+id);
@@ -310,6 +312,7 @@ async function openLesson(id){
         <small>${levels[s.level]} · 原答对 ${s.original}/${s.total}</small></span>
         <span>${s.history.map(h=>`<span class="tag ${h.correct?'green':'warn'}" title="${h.at} ${h.via}">${h.correct?'对':'错'}</span>`).join(' ')}</span>
         ${due.includes(s)?`<label>${s.step?stages[s.step]:levels[s.level]} <select name="u${s.uid}"><option value="">未录</option><option value="1">答对</option><option value="0">答错</option></select></label>`:`<span>${s.step===3?(s.history[2].correct?'复测通过':'建议再练'):s.due+' 复测'}</span>`}</div>`).join('')}</form>`,'lesson');
+    if(showChart)project(4);
     $('paperForm').onsubmit=async e=>{
       e.preventDefault();const form=new FormData(e.target);
       const rows=due.filter(s=>form.get('u'+s.uid)).map(s=>({uid:s.uid,step:s.step,correct:form.get('u'+s.uid)==='1'}));
@@ -344,7 +347,7 @@ function project(index,reveal=false){
     `<h2>${esc(c.q)}</h2>${reveal?`<p>参考答案　${esc(c.a)}</p>`:'<button class="glass" onclick="project('+index+',true)">揭晓答案</button>'}`:
     growthChart(l);
   const stage=$('projector')||document.createElement('div');stage.id='projector';
-  stage.innerHTML=`<div class="row">${icon('seed')} 知芽　·　匿名讲评<div class="spacer"></div><button class="glass" onclick="endProject()">退出投屏</button></div>
+  stage.innerHTML=`<div class="row">${icon('seed')} 知芽　·　匿名讲评${l.title.startsWith("【模拟】")?"　/　模拟数据":""}<div class="spacer"></div><button class="glass" onclick="endProject()">退出投屏</button></div>
     <section><small>0${index+1}　/　05　　 ${['讲评要点',...levels.slice(0,3),'同组纠错追踪'][index]}</small>${body}</section>
     <div class="row"><button class="glass" onclick="project(${index-1})" ${!index?'disabled':''}>上一页</button>
       <div class="spacer"></div><button class="btn" onclick="project(${index+1})" ${index===4?'disabled':''}>下一页 ${icon('arrow')}</button></div>`;
@@ -389,3 +392,136 @@ async function answerGrowth(e,id,step){
     loadGrowth();
   }catch(err){toast(err.message)}
 }
+
+function roomBar(){
+  const v=S.state.view;
+  if(!v)return '';
+  return `<section class="roomBar">
+    <div class="roomNames">${v.classes.map(c=>`<button aria-pressed="${v.room===c.id}" onclick="chooseRoom(${c.id})">${esc(c.name)}</button>`).join('')}</div>
+    ${v.admin?`<select aria-label="按任教学科查看" onchange="chooseRoom(${v.room},this.value)"><option value="">全部学科</option>
+      ${v.subjects.map(p=>`<option ${v.subject===p?'selected':''}>${esc(p)}</option>`).join('')}</select>`:`<b>${esc(v.subject)}组</b>`}
+    <div class="spacer"></div>
+    <span class="muted">${S.state.students.length} 名学生</span>
+    ${v.admin?`<button class="subtle" onclick="manageTeachers()">学科教师 · ${v.teachers.length}</button>`:''}
+  </section>`;
+}
+async function chooseRoom(room,subject=S.state.view.subject){
+  if(S.switching||room===S.state.view.room&&subject===S.state.view.subject)return;
+  S.switching=true;
+  try{
+    await postJSON('/api/room',{room,subject});
+    clearTimeout(window._verT);lesson=null;releaseBatch();
+    const draws=S.draws;
+    S=freshState();S.draws=draws;await boot();
+    if(S.role)toast('已切换到'+S.state.view.roomName+' · '+(S.state.view.subject||'全科'));
+  }catch(e){toast(e.message);render()}finally{S.switching=false}
+}
+function manageTeachers(){
+  panel('学科教师',`<p class="advice">学科教师可在两个班之间切换，查看和管理任教学科的作业、讲评和周报。学生名册由管理教师维护。</p>
+    ${S.state.view.teachers.map(t=>`<div class="lessonRow staffRow"><b>${esc(t.name)}</b><span>${esc(t.username)}</span><span class="tag green">${esc(t.teaches)}</span></div>`).join('')}
+    <details><summary>添加学科教师</summary>
+    <form id="newStaff">${[['name','姓名'],['username','登录账号'],['subject','任教学科 · 与作业学科一致'],['password','初始密码 · 至少 10 位']].map(([k,label])=>`<label class="f"><span>${label}</span><input name="${k}" autocomplete="off" type="${k==='password'?'password':'text'}" required></label>`).join('')}
+    <button class="btn red">创建账号</button></form></details>`);
+  $('newStaff').onsubmit=async e=>{
+    e.preventDefault();
+    try{await postJSON('/api/teachers',Object.fromEntries(new FormData(e.target)));await refreshState();manageTeachers();toast('已创建')}
+    catch(err){toast(err.message)}
+  };
+}
+
+let draw=null;
+function openLottery(){
+  const submitted=new Set(S.state.subs.map(s=>s.no));
+  const people=S.state.students.map(s=>({...s,submitted:submitted.has(s.username)}));
+  const key=S.state.view?.room||1;
+  S.draws ||= {};
+  const record=S.draws[key] ||= {history:[],absent:new Set()};
+  draw={people,record,mode:'all',size:1,winners:[],rolling:false};
+  const board=document.createElement('div');board.id='rollBoard';
+  document.body.appendChild(board);renderBoard();
+}
+function closeLottery(){
+  if(!draw)return;
+  clearTimeout(draw.timer);
+  if(document.fullscreenElement===$('rollBoard'))document.exitFullscreen().catch(()=>{});
+  $('rollBoard')?.remove();draw=null;
+}
+function randomIndex(n){
+  const bucket=new Uint32Array(1),limit=Math.floor(4294967296/n)*n;
+  do{crypto.getRandomValues(bucket)}while(bucket[0]>=limit);
+  return bucket[0]%n;
+}
+function drawPool(){
+  const {people,record,mode}=draw;
+  const picked=new Set(record.history.flat().map(s=>s.uid));
+  return people.filter(s=>!record.absent.has(s.uid)&&!picked.has(s.uid)&&(mode==='all'||(mode==='submitted')===s.submitted));
+}
+function takeRandom(pool,n){
+  const result=[];
+  while(pool.length&&n--)result.push(pool.splice(randomIndex(pool.length),1)[0]);
+  return result;
+}
+function boardSetting(k,v){
+  if(draw.rolling)return;
+  draw.winners=[];
+  if(k==='absent'){
+    const a=draw.record.absent;
+    if(a.has(v))a.delete(v);else a.add(v);
+  }else if(k==='reset'){draw.record.history=[]}
+  else draw[k]=v;
+  renderBoard();
+}
+function renderBoard(){
+  const {people,record,mode,size,winners,rolling}=draw, pool=drawPool();
+  const selected=new Set(record.history.flat().map(s=>s.uid)), remaining=new Set(pool.map(s=>s.uid));
+  const label=s=>esc(s.name)+(people.some(p=>s.name===p.name&&p.uid!==s.uid)?' · '+esc(s.username):'');
+  const blocked=rolling?'disabled':'';
+  const board=$('rollBoard');
+  board.innerHTML=`<div class="boardIn">
+    <header class="rollHead"><span class="rollMark">${icon('seed')}</span><b>知芽 · 课堂点名</b><span class="roomLabel">${esc(S.state.view?.roomName||'我的班级')}</span><div class="spacer"></div>
+      ${document.fullscreenEnabled?'<button onclick="boardScreen()">全屏</button>':''}<button onclick="closeLottery()">退出</button></header>
+    <div class="rollLine"><div class="rollModes">${[['all','全班'],['submitted','已交'],['missing','未交']].map(([k,title])=>`<button ${blocked} aria-pressed="${mode===k}" onclick="boardSetting('mode','${k}')">${title}</button>`).join('')}</div>
+      <span>候选 <b>${pool.length}</b> / ${people.length}</span><div class="spacer"></div>
+      <button ${blocked} onclick="boardSetting('reset')">重置轮次</button></div>
+    <div class="rollHero">
+      <div id="rollCaption">${rolling?'正在抽取':winners.length?'请上场 · 第 '+record.history.length+' 轮':pool.length?'准备好了吗？':!people.length?'请先添加学生':mode==='missing'&&people.every(s=>s.submitted)?'已全部提交':'当前范围没有剩余候选人'}</div>
+      <div id="rollNames" class="${winners.length?'landed':''}" aria-live="${rolling?'off':'polite'}">${winners.length?winners.map(s=>`<span>${label(s)}</span>`).join(''):rolling?'···':pool.length?'今天，谁来分享？':'—'}</div>
+      <div class="rollAction"><div class="rollModes">${[1,2,3].map(n=>`<button ${blocked} aria-pressed="${size===n}" onclick="boardSetting('size',${n})">${n} 人</button>`).join('')}</div>
+        <button id="rollGo" onclick="toggleRolling()" ${!pool.length?'disabled':''}>${rolling?'停！':pool.length&&pool.length<size?'抽取剩余 '+pool.length+' 人':winners.length?'再抽一轮':'开始点名'} <kbd>空格</kbd></button></div>
+    </div>
+    <div class="rollLine"><b>班级名单</b><span>点姓名标记缺席 · 已抽不重复</span><div class="spacer"></div><span>已抽 ${selected.size}　缺席 ${record.absent.size}</span></div>
+    <div class="rollTiles">${people.map(s=>`<button id="tile${s.uid}" ${blocked} class="${winners.includes(s)?'winner':selected.has(s.uid)?'picked':record.absent.has(s.uid)?'absent':!remaining.has(s.uid)?'outside':''}" onclick="boardSetting('absent',${s.uid})">${label(s)}</button>`).join('')}</div>
+    <div class="rollHistory"><b>本节记录</b>${record.history.slice().reverse().map((list,i)=>`<span>${record.history.length-i}　${list.map(label).join('、')}</span>`).join('')||'点名结果会显示在这里'}</div>
+  </div>`;
+}
+async function boardScreen(){
+  try{if(document.fullscreenElement)await document.exitFullscreen();else await $('rollBoard').requestFullscreen()}
+  catch{toast('可用浏览器的全屏模式')}
+}
+function toggleRolling(){
+  if(!draw)return;
+  if(draw.rolling){
+    clearTimeout(draw.timer);
+    draw.winners=takeRandom(drawPool(),draw.size);
+    draw.record.history.push(draw.winners);
+    draw.rolling=false;renderBoard();return;
+  }
+  if(!drawPool().length)return;
+  draw.winners=[];draw.rolling=true;renderBoard();
+  const slow=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const pool=drawPool();
+  function tick(){
+    if(!draw?.rolling)return;
+    const group=takeRandom([...pool],draw.size);
+    $('rollNames').innerHTML=group.map(s=>`<span>${esc(s.name)}</span>`).join('');
+    document.querySelectorAll('.rollTiles .lit').forEach(el=>el.classList.remove('lit'));
+    group.forEach(s=>$('tile'+s.uid).classList.add('lit'));
+    draw.timer=setTimeout(tick,slow?460:105);
+  }
+  tick();
+}
+document.addEventListener('keydown',e=>{
+  if(!draw)return;
+  if(e.key==='Escape')closeLottery();
+  else if(e.code==='Space'){e.preventDefault();if(!e.repeat)toggleRolling()}
+});

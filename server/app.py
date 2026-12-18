@@ -31,7 +31,20 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 async def no_store(request: Request, call_next):
     """页面和接口都不让浏览器缓存：公用设备上退出了就是退出了，
     返回键、后退缓存都不会再带出上一个人的界面。"""
-    resp = await call_next(request)
+    user = db.user_by_session(request.cookies.get("sid",""))
+    request.state.account = user
+    room, subject = 1, ""
+    if user:
+        if user["role"]=="teacher":
+            room = user["selected_class"]
+            subject = user["teaches"] or user["selected_subject"]
+        else:
+            room = user["class_id"]
+    token = db.scope.set((room,subject))
+    try:
+        resp = await call_next(request)
+    finally:
+        db.scope.reset(token)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "same-origin"
     resp.headers["X-Frame-Options"] = "SAMEORIGIN"
@@ -54,7 +67,7 @@ grader.load_choice()        # 恢复老师上次选的批改模型
 
 
 def me(request: Request):
-    return db.user_by_session(request.cookies.get("sid", ""))
+    return request.state.account
 
 
 def need(request: Request, role: str | None = None):
@@ -117,7 +130,7 @@ def get_models(request: Request):
 
 @app.post("/api/models")
 async def set_model(request: Request):
-    if not need(request, "teacher"):
+    if not manager(request):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     body = await request.json()
     m = body.get("model") or ""
@@ -134,6 +147,8 @@ async def agent_stream(request: Request):
     if not u:
         return JSONResponse({"ok": False, "error": "未登录"}, status_code=401)
     body = await request.json()
+    if "view" in body and body["view"] != [u["id"], *db.scope.get()]:
+        return JSONResponse({"ok": False, "error": "账号、班级或学科已切换，请刷新小助教"}, status_code=409)
     msgs = body.get("messages") or []
     if not msgs:
         return JSONResponse({"ok": False, "error": "没有内容"}, status_code=400)
@@ -159,7 +174,7 @@ def agent_config(request: Request):
     if not u:
         return JSONResponse({"ok": False, "error": "未登录"}, status_code=401)
     return {"ok": True, "role": u["role"], "name": u["name"], "uid": u["id"],
-            "default": agent.DEFAULT_MODEL,
+            "default": agent.DEFAULT_MODEL, "view":[u["id"], *db.scope.get()],
             "models": [{"key": k, "label": v["label"], "hint": v["hint"], "vision": v["vision"]}
                        for k, v in agent.MODELS.items()]}
 
@@ -189,7 +204,11 @@ def upload(request: Request, name: str):
     u = need(request)
     if not u or Path(name).name != name or name in (".", ".."):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
-    if u["role"] != "teacher":
+    if u["role"] == "teacher":
+        with closing(db.conn()) as c:
+            if not c.execute("SELECT 1 FROM v_subs WHERE photo=? UNION ALL SELECT 1 FROM v_tasks WHERE answer_image=?", (name,name)).fetchone():
+                return JSONResponse({"ok":False,"error":"无权限"},status_code=403)
+    else:
         c = db.conn()
         own = c.execute("SELECT 1 FROM subs WHERE photo=? AND uid=?", (name, u["id"])).fetchone()
         c.close()
@@ -231,6 +250,57 @@ def logout(request: Request):
 
 
 # ---------------- 页面状态 ----------------
+def manager(request):
+    u = need(request, "teacher")
+    return u and not u["teaches"]
+
+
+@app.post("/api/room")
+def choose_room(request: Request, payload: dict):
+    teacher = need(request, "teacher")
+    if not teacher:
+        return JSONResponse({"ok":False,"error":"仅教师可切换"}, status_code=403)
+    room = payload.get("room")
+    subject = payload.get("subject") or ""
+    if teacher["teaches"] and subject and teacher["teaches"] != subject:
+        return JSONResponse({"ok":False,"error":"仅可查看任教学科"},status_code=403)
+    with closing(db.conn()) as c,c:
+        if type(room) is not int or not c.execute("SELECT 1 FROM classrooms WHERE id=?", (room,)).fetchone():
+            return {"ok":False,"error":"找不到班级"}
+        if not isinstance(subject,str) or len(subject)>80:
+            return {"ok":False,"error":"请选择学科"}
+        c.execute("UPDATE sessions SET selected_class=?,selected_subject=? WHERE token=?",
+                  (room, teacher["teaches"] or subject,request.cookies.get("sid")))
+    return {"ok":True}
+
+
+def teaching_view(u):
+    room, subject = db.scope.get()
+    with closing(db.conn()) as c:
+        name = c.execute("SELECT name FROM classrooms WHERE id=?", (room,)).fetchone()[0]
+        info = dict(room=room,roomName=name,subject=subject)
+        if u["role"] == "teacher":
+            info.update(classes=[dict(r) for r in c.execute("SELECT * FROM classrooms ORDER BY id")],
+                        admin=not u["teaches"])
+            if not u["teaches"]:
+                info["teachers"]=[dict(r) for r in c.execute(
+                    "SELECT name,username,teaches FROM users WHERE role='teacher' AND teaches!='' ORDER BY id")]
+                info["subjects"]=[r[0] for r in c.execute(
+                    "SELECT subject FROM tasks WHERE class_id=? AND subject!='' UNION SELECT teaches FROM users WHERE teaches!=''", (room,))]
+    return info
+
+
+@app.post("/api/teachers")
+def new_teacher(request:Request,payload:dict):
+    if not manager(request):
+        return JSONResponse({"ok":False,"error":"仅管理教师可操作"},status_code=403)
+    username,name,subject,pwd=(str(payload.get(k) or "").strip() for k in ("username","name","subject","password"))
+    if not all((username,name,subject)) or max(map(len,(username,name,subject)))>40 or len(pwd)<10:
+        return {"ok":False,"error":"请填写账号、姓名、任教学科及至少 10 位的独立密码"}
+    ok,error=db.add_user("teacher",username,name,pwd,subject)
+    return {"ok":ok,"error":error}
+
+
 @app.get("/api/state")
 def state(request: Request, task_id: int = 0):
     u = me(request)
@@ -238,6 +308,8 @@ def state(request: Request, task_id: int = 0):
         return JSONResponse({"ok": False, "error": "未登录"}, status_code=401)
 
     task = db.task_by_id(task_id) if task_id else db.active_task()
+    if task_id and not task:
+        return JSONResponse({"ok":False,"error":"此作业不在当前班级或学科"},status_code=404)
     if u["role"] == "student":
         # 学生端：列出全部作业，自己能挑交哪一份
         tasks = db.all_tasks()
@@ -245,7 +317,7 @@ def state(request: Request, task_id: int = 0):
             task = tasks[0]
         subs = db.my_subs(task["id"], u["id"]) if task else []
         return {
-            "ok": True, "role": "student", "name": u["name"], "username": u["username"],
+            "ok": True, "view":teaching_view(u), "role": "student", "name": u["name"], "username": u["username"],
             "task": {k: task[k] for k in ("id", "code", "title", "subject", "deadline")} if task else None,
             "tasks": [{k: t[k] for k in ("id", "code", "title", "subject", "deadline")} for t in tasks],
             "subs": [{k: s[k] for k in ("id", "at", "status", "score", "note", "photo", "attempt", "verify", "bounds")} for s in subs],
@@ -254,17 +326,17 @@ def state(request: Request, task_id: int = 0):
     tasks = []
     if task:
         c = db.conn()
-        tasks = [dict(r) for r in c.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall()]
+        tasks = [dict(r) for r in c.execute("SELECT * FROM v_tasks ORDER BY id DESC").fetchall()]
         c.close()
     subs = db.list_subs(task["id"]) if task else []
     return {
-        "ok": True, "role": "teacher", "name": u["name"], "username": u["username"],
+        "ok": True, "view":teaching_view(u), "role": "teacher", "name": u["name"], "username": u["username"],
         "task": {k: v for k, v in task.items() if k != "handout_html"} if task else None,
         "tasks": [{k: t[k] for k in ("id", "code", "title", "subject", "deadline")} for t in tasks],
         "subs": [{k: s[k] for k in ("id", "no", "name", "status", "score", "quality", "at",
                                     "note", "photo", "attempt", "verify", "bounds")} for s in subs],
         "students": [{"uid": s["id"], "username": s["username"], "name": s["name"]} for s in db.students()],
-        "models": [{"id": m, "label": MODEL_LABELS.get(m, m)} for m in (config.MODEL_POOL or [])],
+        "models": [{"id": m, "label": MODEL_LABELS.get(m, m)} for m in (config.MODEL_POOL or []) if not u["teaches"]],
         "grade_model": config.MODEL_POOL[0] if config.MODEL_POOL else "",
     }
 
@@ -302,7 +374,7 @@ def use_task(tid: int):
 # ---------------- 账号管理 ----------------
 @app.post("/api/students")
 async def add_student(request: Request, payload: dict):
-    if not need(request, "teacher"):
+    if not manager(request):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     username = (payload.get("username") or "").strip()
     name = (payload.get("name") or "").strip()
@@ -315,7 +387,7 @@ async def add_student(request: Request, payload: dict):
 
 @app.post("/api/students/bulk")
 async def add_students(request: Request, payload: dict):
-    if not need(request, "teacher"):
+    if not manager(request):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     text = payload.get("text") or ""
     pwd = (payload.get("password") or "123456").strip()
@@ -339,7 +411,7 @@ async def add_students(request: Request, payload: dict):
 
 @app.post("/api/students/reset")
 async def reset_student(request: Request, payload: dict):
-    if not need(request, "teacher"):
+    if not manager(request):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     username = (payload.get("username") or "").strip()
     pwd = (payload.get("password") or "123456").strip()
@@ -414,7 +486,9 @@ def _drain():
                 sid = job["sid"]
                 c.execute("UPDATE grade_jobs SET state='running',started=? WHERE sid=?", (time.time(), sid))
             try:
-                task = db.task_by_id(job["task_id"])
+                # 两个班共用服务队列，按已验证的提交记录取题，不能继承触发线程的教师视图。
+                with closing(db.conn()) as reader:
+                    task = reader.execute("SELECT * FROM tasks WHERE id=?", (job["task_id"],)).fetchone()
                 raw = (db.UPLOADS / job["photo"]).read_bytes() if job["photo"] else b""
                 key = db.UPLOADS / (task["answer_image"] or "")
                 _grade_job(sid, raw, job["media"], job["body"], task["answer_text"],
@@ -526,6 +600,9 @@ def sub_detail(request: Request, sid: int):
         return JSONResponse({"ok": False, "error": "记录不存在"}, status_code=404)
     if u["role"] == "student" and d["uid"] != u["id"]:
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
+    paper = db.task_by_id(d["task_id"]).get("paper")
+    if paper:
+        d["questions"] = json.loads(paper)
     if u["role"] == "student":
         _hide_pending(d)
     if u["role"] == "teacher":
@@ -559,6 +636,8 @@ async def del_item(request: Request, item_id: int):
 async def notify(request: Request, sid: int):
     if not need(request, "teacher"):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
+    if not db.sub_detail(sid):
+        return JSONResponse({"ok":False,"error":"记录不存在"},status_code=404)
     db.set_note(sid, "老师已通知重拍，请重新上传")
     return {"ok": True}
 
@@ -584,6 +663,8 @@ def wrongbook(request: Request, uid: int = 0):
         uid = u["id"]
     elif not uid:
         return JSONResponse({"ok": False, "error": "请指定学生"}, status_code=400)
+    if not db.student_by_uid(uid):
+        return JSONResponse({"ok":False,"error":"没有这个学生"},status_code=404)
     book = db.wrong_book(uid)
     if book:
         return {"ok": True, "student": book[0]}
@@ -747,6 +828,8 @@ def render_handout(task, rows, st, named=False):
     esc = html.escape
     count = st["count"]
     mode = "教师备课 · 含姓名" if named else "课堂投屏 · 匿名"
+    if task.get("paper"):
+        mode += " · 模拟测验"
     parts = ["""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>知芽 · 课堂讲评</title><style>
@@ -820,7 +903,9 @@ def handout(request: Request, task_id: int = 0, force: int = 0, named: bool = Fa
         saved = json.loads(cached) if cached.startswith("{") else {}
     except ValueError:
         saved = {}
-    if force or saved.get("prompts") != prompts:
+    if task.get("paper") and saved.get("examples") and not force:
+        saved["material"]=[saved["examples"].get(p["point"],dict(tip="请核对题意。",variants=[])) for p in prompts]
+    elif force or saved.get("prompts") != prompts:
         material = grader.make_handout(prompts)
         saved = {"prompts": prompts, "material": material}
         db.set_handout(task["id"], json.dumps(saved, ensure_ascii=False), st["count"])

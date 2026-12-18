@@ -747,7 +747,7 @@ async function logout(){
   try{ await api('/api/logout', {method:'POST'}); }catch(e){}
   clearTimeout(window._verT);
   closeModal(); closePrint(); closePhoto();
-  releaseBatch();lesson=null;endProject();
+  releaseBatch();lesson=null;endProject();closeLottery();
   S = freshState();
   render();
 }
@@ -832,6 +832,7 @@ function studentView(){
 
   return `<div class="wrap slim">
     ${studentTabs()}
+    <div class="muted">${esc(S.state.view?.roomName)}</div>
     <div class="card">
       <div class="row">
         <div style="min-width:200px">
@@ -1102,6 +1103,7 @@ function teacherView(){
   }
 
   return `<div class="wrap workspace">
+    ${roomBar()}
     <div class="card hero">
       <div class="row">
         <div style="min-width:260px">
@@ -1122,6 +1124,7 @@ function teacherView(){
           </select>
         </div>`:''}
       </div>
+      ${t?.paper?'<div class="demoNote">模拟文字测验 · 按标准答案计分，复测记录仅供演示</div>':''}
       <div class="ops">
         ${t?`<button class="op main" onclick="openBatch()">${icon('camera')}批量收卷</button>`:''}
         <button class="op ${!t?'main':''}" onclick="openTaskModal()">${icon('plus')}新建作业</button>
@@ -1364,7 +1367,7 @@ async function openSub(id){
         <button class="btn sm" onclick="closeModal()">关闭</button></div>
       <div class="row" style="align-items:flex-start;gap:18px">
         <div class="photo-col">
-          ${s.photo?`<div class="thumb clickable" onclick="viewPhoto('/uploads/${s.photo}')"><img src="/uploads/${s.photo}" alt="点开看原图"></div>
+          ${s.questions?`<div class="textPaper"><b>模拟文字答卷</b>${s.questions.map((q,i)=>`<p>${i+1}. ${esc(q)}<br><strong>${esc(items.find(item=>+item.no===i+1)?.answer||'—')}</strong></p>`).join('')}</div>`:s.photo?`<div class="thumb clickable" onclick="viewPhoto('/uploads/${s.photo}')"><img src="/uploads/${s.photo}" alt="点开看原图"></div>
             <div class="muted" style="margin-top:6px">清晰度 ${s.quality}　<a class="link" onclick="viewPhoto('/uploads/${s.photo}')">点图看大图</a></div>`
             :`<div class="nopic" style="width:100%;height:150px"></div><div class="muted" style="margin-top:6px">清晰度 ${s.quality}</div>`}
         </div>
@@ -1435,93 +1438,13 @@ async function saveSummary(sid){
 }
 
 /* ---------------- 随机点名 ---------------- */
-let lotTimer = 0, lotOnly = false;
-
-function lotAll(){
-  const subs = S.state.subs || [];
-  const by = {};
-  subs.forEach(s => {
-    const key = s.no || s.name;
-    if (!by[key] || (s.attempt||1) > (by[key].attempt||1)) by[key] = s;
-  });
-  const roster = S.state.students || [];
-  return roster.map(x => {
-    const s = by[x.username] || by[x.name] || null;
-    return {name: x.name, no: x.username, sub: s};
-  });
-}
-
-function lotPool(){
-  const all = lotAll();
-  return lotOnly ? all.filter(x => !x.sub) : all;
-}
-
-function openLottery(){
-  lotOnly = false;
-  renderLottery('');
-  $('mask').classList.add('on');
-}
-
-function lotSubText(x){
-  if (!x.sub) return lotOnly ? '这一份还没交' : '还没有提交';
-  const st = x.sub.status;
-  if (st === 'grading') return '已交 · 正在批改';
-  if (st === 'blur') return '已交 · 需重拍';
-  if (st === 'error') return '已交 · 批改失败';
-  return `已交 · ${x.sub.score != null ? x.sub.score + ' 分' : '待确认'}`;
-}
-
-function renderLottery(pick){
-  const pool = lotPool();
-  const all = lotAll();
-  $('modal').innerHTML = `<div class="modal-h"><h3>随机点名</h3><div class="spacer"></div>
-      <button class="btn sm" onclick="closeLottery()">关闭</button></div>
-    <div class="lots">
-      <div class="pick" id="lot-pick">${pick ? esc(pick.name) : '—'}</div>
-      <div class="sub" id="lot-sub">${pick ? esc(lotSubText(pick)) : (pool.length ? '点下面开始' : '名单里还没有学生')}</div>
-      <div style="margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
-        <button class="btn red" id="lot-btn" onclick="drawLottery()" ${pool.length ? '' : 'disabled'}>${pick ? '再抽一次' : '开始抽取'}</button>
-      </div>
-      <div class="pool">
-        <label style="cursor:pointer"><input type="checkbox" ${lotOnly ? 'checked' : ''} onchange="toggleLotOnly(this.checked)" style="width:auto;margin-right:6px">只抽这一份还没交的人</label>
-        <div style="margin-top:8px">候选 ${pool.length} 人 / 全班 ${all.length} 人</div>
-      </div>
-    </div>`;
-}
-
-function toggleLotOnly(v){ lotOnly = !!v; renderLottery(''); }
-
-function closeLottery(){
-  if (lotTimer){ clearInterval(lotTimer); lotTimer = 0; }
-  closeModal();
-}
-
-function drawLottery(){
-  const pool = lotPool();
-  if (!pool.length) return toast(lotOnly ? '这一份全都交了' : '名单里还没有学生');
-  if (lotTimer) clearInterval(lotTimer);
-  const pickEl = $('lot-pick'), subEl = $('lot-sub');
-  const start = Date.now(), dur = 1100;
-  lotTimer = setInterval(() => {
-    if (Date.now() - start < dur){
-      pickEl.textContent = pool[Math.floor(Math.random()*pool.length)].name;
-      return;
-    }
-    clearInterval(lotTimer); lotTimer = 0;
-    const win = pool[Math.floor(Math.random()*pool.length)];
-    pickEl.textContent = win.name;
-    subEl.textContent = lotSubText(win);
-    const btn = $('lot-btn');
-    if (btn) btn.textContent = '再抽一次';
-  }, 70);
-}
-
+/* 点名与班级切换见 studio.js */
 function openTaskModal(){
   $('modal').innerHTML = `<div class="modal-h"><h3>新建作业</h3><div class="spacer"></div>
       <button class="btn sm" onclick="closeModal()">关闭</button></div>
     <label class="f"><span>作业标题</span><input type="text" id="t-title" placeholder="例如 第3章 一元二次方程 小测"></label>
     <div class="row">
-      <label class="f" style="flex:1;min-width:140px"><span>学科</span><input type="text" id="t-subject" placeholder="数学"></label>
+      <label class="f" style="flex:1;min-width:140px"><span>学科</span><input type="text" id="t-subject" placeholder="数学" value="${esc(S.state.view?.subject)}" ${S.state.view?.subject?'readonly':''}></label>
       <label class="f" style="flex:1;min-width:180px"><span>截止时间</span><input type="datetime-local" id="t-deadline"></label>
     </div>
     <label class="f"><span>参考答案（可选，不填就让系统自己解题判断）</span>
@@ -1912,10 +1835,10 @@ function classView(){
     </div>
     <div class="cls-sec"><h4>错题统计 · 本次作业</h4></div>
     <div id="statbox"><div class="card"><div class="empty">正在统计…</div></div></div>
-    <div class="card" style="margin-top:12px">
+    <div class="card" style="margin-top:12px" ${S.state.view?.admin?'':'hidden'}>
       <div class="wb-head"><h3>管理账号</h3><div class="spacer"></div>
         <button class="btn sm" onclick="openAccountModal()">打开账号管理</button></div>
-      <div class="muted">批量添加学生、改学号姓名、重置密码、管理老师账号都在这里。</div>
+      <div class="muted">管理当前班级的学生账号。学科教师可在页面顶部添加。</div>
     </div>`;
 }
 

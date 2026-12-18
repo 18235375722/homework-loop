@@ -161,3 +161,73 @@ body:has(#projector)>*:not(#projector){visibility:hidden}
  #lessonPrint section{break-inside:avoid;min-height:110mm;border:1px dashed #999;padding:6mm;margin:0 0 6mm;font-size:16px}
  .report{border:0;box-shadow:none}.kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
+.roomBar,.roomNames,.rollHead,.rollLine,.rollHistory,.rollAction,.rollModes{display:flex;align-items:center;gap:12px}
+.roomBar{margin:0 0 16px;flex-wrap:wrap}
+.roomBar select{width:auto;max-width:40%}
+.roomNames,.rollModes{border-radius:13px;padding:4px;gap:2px;background:#dfece5}
+.roomNames button{border:none;cursor:pointer;color:var(--ink2);background:transparent;border-radius:10px;padding:9px 19px;font-weight:600}
+.roomNames button[aria-pressed=true]{background:#11654d;color:white}
+.demoNote{color:#8a5b19;font-size:12px;margin-top:8px}
+.textPaper{border:1px solid var(--line);padding:16px 18px;border-radius:12px;background:repeating-linear-gradient(#fff,#fff 27px,#e8efeb 28px);line-height:28px}
+.textPaper p{margin:0}.textPaper strong{color:#195688;margin-left:16px}
+body:has(#rollBoard){overflow:hidden}
+body:has(#rollBoard)>*:not(#rollBoard){visibility:hidden}
+#rollBoard{position:fixed;inset:0;overflow:auto;z-index:510;background:radial-gradient(ellipse at 50% 8%,#287561,transparent 63%),linear-gradient(148deg,#102f2b,#0c453a);color:#ebfff7;isolation:isolate;font-size:clamp(14px,1.25vw,23px);font-variant-numeric:tabular-nums}
+#rollBoard:before{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;background-image:linear-gradient(#c5ffe609 1px,transparent 1px),linear-gradient(90deg,#c5ffe609 1px,transparent 1px);background-size:36px 36px}
+.boardIn{width:min(93%,1750px);min-height:100%;margin:auto;padding:2.5vh 0 2vh;display:flex;flex-direction:column;gap:1.5vh}
+.rollHead{background:none;position:static;box-shadow:none;backdrop-filter:none;padding:0 0 1.8vh;border-bottom:1px solid #c0f3d52e}
+.rollHead b{font-size:1.25em}.rollMark{display:grid;place-items:center;background:#c9f3a8;color:#144835;padding:9px;border-radius:13px}
+.rollMark .ico{width:1.5em;height:1.5em}
+#rollBoard button{border-radius:12px;color:#edfff9;background:#e2fff209;border:1px solid #c5ffec40;cursor:pointer;font:inherit;padding:.45em .95em;line-height:1.5}
+#rollBoard button:not(:disabled):hover{border-color:#d5ffba;background:#dcfff51f}
+#rollBoard button:focus-visible{outline:3px solid #defc99}
+#rollBoard button:disabled{cursor:default}
+#rollBoard .rollModes{background:#062b2659;gap:0}
+#rollBoard .rollModes button{border:none;font-size:.9em;border-radius:9px}
+#rollBoard .rollModes button[aria-pressed=true]{background:#f3fff0;color:#154536;font-weight:600}
+.rollLine,.rollHistory,.roomLabel{font-size:.93em;color:#bbe5d7}
+.rollLine b,.rollHistory b{color:#ecfff8}
+.rollHero{flex:1;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:1.5vh 0 2.2vh}
+#rollCaption{font-size:1em;color:#d1f8aa;letter-spacing:.15em}
+#rollNames{display:flex;align-items:center;justify-content:center;gap:4vw;line-height:1.3;font-size:clamp(32px,min(6vw,9vh),120px);font-weight:700;letter-spacing:.04em;min-height:1.65em;margin:0 0 1.4vh;text-shadow:0 4px 26px #0b342652;overflow-wrap:anywhere}
+#rollNames.landed{color:#e0ffac;animation:rollLand .45s cubic-bezier(.18,1.5,.4,1)}
+@keyframes rollLand{from{opacity:.2;transform:scale(.68)}to{opacity:1;transform:scale(1)}}
+.rollAction{justify-content:center;flex-wrap:wrap}
+#rollBoard #rollGo{background:#d4f99c;color:#133c30;border:0;font-size:1.18em;min-width:11em;border-radius:40px;box-shadow:0 6px 22px #091c222e;font-weight:700}
+#rollBoard #rollGo:disabled{opacity:.5}
+#rollGo kbd{font:inherit;font-size:.6em;border:1px solid #34614359;border-bottom-width:2px;border-radius:6px;padding:2px 6px;margin-left:6px;vertical-align:middle}
+.rollTiles{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:clamp(5px,1vh,15px)}
+#rollBoard .rollTiles button{font-size:clamp(16px,min(1.65vw,2.8vh),34px);letter-spacing:.05em;padding:.45em .1em;overflow-wrap:anywhere;background:#d9ffed0c}
+#rollBoard .rollTiles .outside{opacity:.26}
+#rollBoard .rollTiles .absent{text-decoration:line-through;opacity:.4}
+#rollBoard .rollTiles .picked{color:#8dbfae;background:#071f1c42;border-color:transparent}
+#rollBoard .rollTiles .lit,#rollBoard .rollTiles .winner{color:#113e2d;background:#d5fc9c;box-shadow:0 0 30px #d5fc9c5c;border-color:transparent;font-weight:bold}
+.rollHistory{overflow-x:auto;white-space:nowrap;padding:10px 0 5px;min-height:3.2em}
+.rollHistory span{border-left:1px solid #97c9ba57;padding:0 10px}
+@media(max-width:820px){
+ .rollTiles{grid-template-columns:repeat(5,minmax(0,1fr))}
+ .roomBar{gap:7px;margin:0 0 10px}.roomNames button{padding:9px 12px}.roomBar .spacer{display:none}
+ .roomBar .muted{margin-left:auto}.roomBar select{min-width:0;width:auto!important;font-size:14px}
+ .rollHead,.rollLine{gap:6px;flex-wrap:wrap}.boardIn{gap:10px}
+ .rollLine,.rollHistory,.rollHead{font-size:12px}
+ #rollBoard button{padding:8px 10px}.rollHero{padding:4px 0}
+ .rollHead .roomLabel{font-size:12px}.rollMark{padding:6px}
+ #rollNames{font-size:clamp(24px,7.6vw,54px);margin:6px 0 12px;gap:2vw}
+ #rollBoard .rollTiles button{font-size:clamp(13px,3.75vw,22px);min-height:39px;border-radius:8px}
+ #rollGo kbd{display:none}#rollBoard #rollGo{min-width:8em}
+}
+@media(max-width:480px){
+ .roomBar .muted{display:none}.roomBar .subtle{margin-left:auto}
+ #rollBoard .rollModes button{padding:8px}
+ .rollLine .spacer{display:none}.rollLine{justify-content:space-between}
+}
+@media(prefers-reduced-motion:reduce){#rollNames.landed{animation:none}}
+@media print{.roomBar{display:none!important}}
+.lessonRow.staffRow{grid-template-columns:minmax(60px,1fr) minmax(110px,1fr) auto}
+.reviewLink{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;width:100%;cursor:pointer;border:1px solid #badccb;border-radius:14px;background:linear-gradient(110deg,#f0fcdb,#d7f4e6);font:inherit;color:#085541;padding:14px 21px;margin:0 0 14px}
+.reviewLink span{display:flex;align-items:center;gap:8px;font-weight:650}.reviewLink:hover{border-color:#108466}
+@media(min-width:821px) and (max-height:840px){
+ .boardIn{gap:1vh;padding:1.4vh 0}
+ .rollHero{padding:.5vh 0}
+ #rollBoard .rollTiles button{padding:.35em .1em}
+}

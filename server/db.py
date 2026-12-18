@@ -4,6 +4,7 @@
 老师建账号后，学生在任何设备登录看到的都是同一份数据。
 """
 import hashlib
+from contextvars import ContextVar
 from contextlib import closing
 import secrets
 import sqlite3
@@ -136,15 +137,47 @@ def _matches(pwd, stored):
     return secrets.compare_digest(old, stored)
 
 
-def conn():
+scope = ContextVar("teaching_scope", default=(1, ""))
+
+
+def conn(scoped=True):
     c = sqlite3.connect(DB_PATH, timeout=10)
+    room, subject = scope.get()
+    c.create_function("room", 0, lambda: room, deterministic=True)
+    c.create_function("discipline", 0, lambda: subject, deterministic=True)
+    # 仅请求连接创建临时视图，独立备份和迁移工具无需注册自定义函数。
+    if scoped:
+        c.executescript("""
+    CREATE TEMP VIEW v_users AS SELECT * FROM users WHERE class_id=room();
+    CREATE TEMP VIEW v_tasks AS SELECT * FROM tasks
+      WHERE class_id=room() AND (discipline()='' OR subject=discipline());
+    CREATE TEMP VIEW v_subs AS SELECT s.* FROM subs s JOIN v_tasks t ON t.id=s.task_id;
+    CREATE TEMP VIEW v_items AS SELECT i.* FROM items i JOIN v_subs s ON s.id=i.sub_id;
+    CREATE TEMP VIEW v_lessons AS SELECT l.* FROM lessons l JOIN v_tasks t ON t.id=l.task_id;
+        """)
     c.row_factory = sqlite3.Row
     return c
 
 
 def init():
-    c = conn()
+    c = conn(scoped=False)
     c.executescript(SCHEMA)
+    # 初始教师保留管理权限。原有学生、作业和会话默认都属于原班级。
+    for table, columns in {
+        "users":{"class_id":"INTEGER NOT NULL DEFAULT 1","teaches":"TEXT NOT NULL DEFAULT ''"},
+        "sessions":{"selected_class":"INTEGER NOT NULL DEFAULT 1","selected_subject":"TEXT NOT NULL DEFAULT ''"},
+        "tasks":{"class_id":"INTEGER NOT NULL DEFAULT 1","paper":"TEXT NOT NULL DEFAULT ''"},
+    }.items():
+        existing = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+        for field, spec in columns.items():
+            if field not in existing:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {field} {spec}")
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS classrooms(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+    INSERT OR IGNORE INTO classrooms VALUES(1,'原班级');
+    CREATE INDEX IF NOT EXISTS by_class_task ON tasks(class_id,subject);
+    CREATE INDEX IF NOT EXISTS by_class_user ON users(class_id,role);
+    """)
     # 老库补字段：讲评提纲缓存
     cols = [r[1] for r in c.execute("PRAGMA table_info(tasks)")]
     if "handout_html" not in cols:
@@ -194,7 +227,7 @@ def init():
 
 def get_handout(task_id: int):
     c = conn()
-    row = c.execute("SELECT handout_html,handout_n FROM tasks WHERE id=?", (task_id,)).fetchone()
+    row = c.execute("SELECT handout_html,handout_n FROM v_tasks WHERE id=?", (task_id,)).fetchone()
     c.close()
     return (row["handout_html"], row["handout_n"]) if row else ("", -1)
 
@@ -209,7 +242,7 @@ def set_handout(task_id: int, html_text: str, n: int):
 def create_session(uid: int) -> str:
     token = secrets.token_hex(16)
     c = conn()
-    c.execute("INSERT INTO sessions(token,uid,created) VALUES(?,?,?)", (token, uid, now()))
+    c.execute("INSERT INTO sessions(token,uid,created,selected_class) SELECT ?,id,?,class_id FROM users WHERE id=?", (token, now(), uid))
     c.commit()
     c.close()
     return token
@@ -218,9 +251,9 @@ def create_session(uid: int) -> str:
 def user_by_session(token: str):
     if not token:
         return None
-    c = conn()
+    c = conn(scoped=False)
     row = c.execute(
-        "SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=?", (token,)
+        "SELECT u.*,s.selected_class,s.selected_subject FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=?", (token,)
     ).fetchone()
     c.close()
     return dict(row) if row else None
@@ -228,7 +261,7 @@ def user_by_session(token: str):
 
 def name_of(uid):
     c = conn()
-    row = c.execute("SELECT name FROM users WHERE id=?", (uid,)).fetchone()
+    row = c.execute("SELECT name FROM v_users WHERE id=?", (uid,)).fetchone()
     c.close()
     return row["name"] if row else ""
 
@@ -258,28 +291,28 @@ def login(username: str, pwd: str, role: str):
 def all_tasks():
     """全部作业，新的在前。学生端要能自己挑交哪一份，不再只有最近一份。"""
     c = conn()
-    rows = c.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall()
+    rows = c.execute("SELECT * FROM v_tasks ORDER BY id DESC").fetchall()
     c.close()
     return [dict(r) for r in rows]
 
 
 def active_task():
     c = conn()
-    row = c.execute("SELECT * FROM tasks ORDER BY id DESC LIMIT 1").fetchone()
+    row = c.execute("SELECT * FROM v_tasks ORDER BY id DESC LIMIT 1").fetchone()
     c.close()
     return dict(row) if row else None
 
 
 def task_by_id(tid: int):
     c = conn()
-    row = c.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
+    row = c.execute("SELECT * FROM v_tasks WHERE id=?", (tid,)).fetchone()
     c.close()
     return dict(row) if row else None
 
 
 def task_by_code(code: str):
     c = conn()
-    row = c.execute("SELECT * FROM tasks WHERE code=?", (code.strip().upper(),)).fetchone()
+    row = c.execute("SELECT * FROM v_tasks WHERE code=?", (code.strip().upper(),)).fetchone()
     c.close()
     return dict(row) if row else None
 
@@ -296,11 +329,12 @@ def new_code() -> str:
 
 def add_task(title, subject, deadline, answer_text, answer_image) -> int:
     code = new_code()
+    subject = scope.get()[1] or subject
     c = conn()
     cur = c.execute(
-        "INSERT INTO tasks(code,title,subject,deadline,answer_text,answer_image,created)"
-        " VALUES(?,?,?,?,?,?,?)",
-        (code, title, subject, deadline, answer_text, answer_image, now()),
+        "INSERT INTO tasks(code,title,subject,deadline,answer_text,answer_image,created,class_id)"
+        " VALUES(?,?,?,?,?,?,?,?)",
+        (code, title, subject, deadline, answer_text, answer_image, now(), scope.get()[0]),
     )
     c.commit()
     tid = cur.lastrowid
@@ -308,15 +342,15 @@ def add_task(title, subject, deadline, answer_text, answer_image) -> int:
     return tid
 
 
-def add_user(role, username, name, pwd) -> tuple[bool, str]:
+def add_user(role, username, name, pwd, teaches="") -> tuple[bool, str]:
     c = conn()
     exists = c.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone()
     if exists:
         c.close()
         return False, "账号已存在"
     c.execute(
-        "INSERT INTO users(role,username,name,pwd,created) VALUES(?,?,?,?,?)",
-        (role, username, name, hash_pwd(pwd), now()),
+        "INSERT INTO users(role,username,name,pwd,created,class_id,teaches) VALUES(?,?,?,?,?,?,?)",
+        (role, username, name, hash_pwd(pwd), now(), scope.get()[0], teaches),
     )
     c.commit()
     c.close()
@@ -341,9 +375,9 @@ def change_pwd(uid, old, new, keep_token="") -> bool:
 
 def reset_pwd(username, pwd) -> bool:
     c = conn()
-    cur = c.execute("UPDATE users SET pwd=? WHERE username=? AND role='student'", (hash_pwd(pwd), username))
+    cur = c.execute("UPDATE users SET pwd=? WHERE username=? AND role='student' AND class_id=room()", (hash_pwd(pwd), username))
     if cur.rowcount:
-        c.execute("DELETE FROM sessions WHERE uid=(SELECT id FROM users WHERE username=?)", (username,))
+        c.execute("DELETE FROM sessions WHERE uid=(SELECT id FROM v_users WHERE username=?)", (username,))
     c.commit()
     ok = cur.rowcount > 0
     c.close()
@@ -419,7 +453,7 @@ def set_summary(sid, text: str) -> bool:
     """老师手改评语。AI 生成的那份被覆盖，标记 summary_edited=1 留个痕。"""
     c = conn()
     cur = c.execute(
-        "UPDATE subs SET summary=?, summary_edited=1 WHERE id=?",
+        "UPDATE subs SET summary=?, summary_edited=1 WHERE id=? AND id IN (SELECT id FROM v_subs)",
         (str(text or "").strip()[:1000], sid),
     )
     ok = cur.rowcount > 0
@@ -488,13 +522,13 @@ def del_sub(sid):
     """老师删掉一份提交：逐题结果一起删，讲评缓存作废。
     剩下几次的「第几版」是按现存记录重新数的，删完自动变成 1、2、3。"""
     c = conn()
-    row = c.execute("SELECT task_id FROM subs WHERE id=?", (sid,)).fetchone()
+    row = c.execute("SELECT task_id FROM v_subs WHERE id=?", (sid,)).fetchone()
     if not row:
         c.close()
         return False
     tid = row["task_id"]
     c.execute("DELETE FROM grade_jobs WHERE sid=?", (sid,))
-    c.execute("DELETE FROM audits WHERE item_id IN (SELECT id FROM items WHERE sub_id=?)", (sid,))
+    c.execute("DELETE FROM audits WHERE item_id IN (SELECT id FROM v_items WHERE sub_id=?)", (sid,))
     c.execute("DELETE FROM grade_events WHERE sid=?", (sid,))
     c.execute("DELETE FROM items WHERE sub_id=?", (sid,))
     c.execute("DELETE FROM subs WHERE id=?", (sid,))
@@ -506,11 +540,11 @@ def del_sub(sid):
 
 def sub_detail(sid):
     c = conn()
-    s = c.execute("SELECT * FROM subs WHERE id=?", (sid,)).fetchone()
+    s = c.execute("SELECT * FROM v_subs WHERE id=?", (sid,)).fetchone()
     if not s:
         c.close()
         return None
-    items = c.execute("SELECT * FROM items WHERE sub_id=? ORDER BY seq", (sid,)).fetchall()
+    items = c.execute("SELECT * FROM v_items WHERE sub_id=? ORDER BY seq", (sid,)).fetchall()
     c.close()
     d = dict(s)
     d["items"] = [dict(i) for i in items]
@@ -522,7 +556,7 @@ def fix_item(item_id, correct: bool, actor=None):
     """记录教师是否曾改判，与独立抽检分开统计。"""
     c = conn()
     c.execute("BEGIN IMMEDIATE")
-    row = c.execute("SELECT sub_id, correct FROM items WHERE id=?", (item_id,)).fetchone()
+    row = c.execute("SELECT sub_id, correct FROM v_items WHERE id=?", (item_id,)).fetchone()
     if not row:
         c.close()
         return None
@@ -544,7 +578,7 @@ def fix_item(item_id, correct: bool, actor=None):
 def del_item(item_id):
     """老师删掉一道题（多半是照片边缘残缺、模型自己补出来的）。返回所属提交 id。"""
     c = conn()
-    row = c.execute("SELECT sub_id FROM items WHERE id=?", (item_id,)).fetchone()
+    row = c.execute("SELECT sub_id FROM v_items WHERE id=?", (item_id,)).fetchone()
     if not row:
         c.close()
         return None
@@ -572,12 +606,12 @@ def _recalculate(c, sid):
 def ai_stats():
     """教师核定工作量：AI 初判了多少题、老师改了几题、还有几题待确认。"""
     c = conn()
-    total = c.execute("SELECT COUNT(*) FROM items").fetchone()[0]
-    fixed = c.execute("SELECT COUNT(*) FROM items WHERE fixed=1").fetchone()[0]
-    changed = c.execute("SELECT COUNT(*) FROM items WHERE changed=1").fetchone()[0]
-    pending = c.execute("SELECT COUNT(*) FROM items WHERE need_review=1 AND fixed=0").fetchone()[0]
-    subs = c.execute("SELECT COUNT(*) FROM subs").fetchone()[0]
-    ok = c.execute("SELECT COUNT(*) FROM subs WHERE status IN ('ok','check')").fetchone()[0]
+    total = c.execute("SELECT COUNT(*) FROM v_items").fetchone()[0]
+    fixed = c.execute("SELECT COUNT(*) FROM v_items WHERE fixed=1").fetchone()[0]
+    changed = c.execute("SELECT COUNT(*) FROM v_items WHERE changed=1").fetchone()[0]
+    pending = c.execute("SELECT COUNT(*) FROM v_items WHERE need_review=1 AND fixed=0").fetchone()[0]
+    subs = c.execute("SELECT COUNT(*) FROM v_subs").fetchone()[0]
+    ok = c.execute("SELECT COUNT(*) FROM v_subs WHERE status IN ('ok','check')").fetchone()[0]
     c.close()
     return {
         "items": total,
@@ -607,7 +641,7 @@ def _with_attempt(rows):
 def list_subs(task_id):
     c = conn()
     rows = c.execute(
-        "SELECT * FROM subs WHERE task_id=? ORDER BY no", (task_id,)
+        "SELECT * FROM v_subs WHERE task_id=? ORDER BY no", (task_id,)
     ).fetchall()
     c.close()
     return add_ranges(sorted(_with_attempt(rows), key=lambda r: (r["no"], r["attempt"])))
@@ -616,7 +650,7 @@ def list_subs(task_id):
 def my_subs(task_id, uid):
     c = conn()
     rows = c.execute(
-        "SELECT * FROM subs WHERE task_id=? AND uid=? ORDER BY id", (task_id, uid)
+        "SELECT * FROM v_subs WHERE task_id=? AND uid=? ORDER BY id", (task_id, uid)
     ).fetchall()
     c.close()
     return add_ranges(list(reversed(_with_attempt(rows))))      # 最新的排最前
@@ -624,7 +658,7 @@ def my_subs(task_id, uid):
 
 def students():
     c = conn()
-    rows = c.execute("SELECT * FROM users WHERE role='student' ORDER BY username").fetchall()
+    rows = c.execute("SELECT * FROM v_users WHERE role='student' ORDER BY username").fetchall()
     c.close()
     return [dict(r) for r in rows]
 
@@ -633,16 +667,16 @@ def student_overview(task_id=0):
     """老师端「全部学生」名单：每人累计提交/平均分 + 本次作业最新一份的状态。"""
     c = conn()
     stus = [dict(r) for r in c.execute(
-        "SELECT id AS uid, username AS no, name FROM users WHERE role='student'").fetchall()]
+        "SELECT id AS uid, username AS no, name FROM v_users WHERE role='student'").fetchall()]
     out = []
     for st in stus:
         allr = c.execute(
-            "SELECT status, score, verify FROM subs WHERE uid=?", (st["uid"],)).fetchall()
+            "SELECT status, score, verify FROM v_subs WHERE uid=?", (st["uid"],)).fetchall()
         scored = [r["score"] for r in allr if r["status"] == "ok" and r["verify"] != "pending"]
         cur = None
         if task_id:
             cur = c.execute(
-                "SELECT id, status, verify, score, at FROM subs WHERE uid=? AND task_id=? ORDER BY id DESC LIMIT 1",
+                "SELECT id, status, verify, score, at FROM v_subs WHERE uid=? AND task_id=? ORDER BY id DESC LIMIT 1",
                 (st["uid"], task_id)).fetchone()
         out.append({
             "uid": st["uid"], "no": st["no"], "name": st["name"],
@@ -661,7 +695,7 @@ def student_overview(task_id=0):
 
 def student_by_uid(uid):
     c = conn()
-    r = c.execute("SELECT id AS uid, username AS no, name FROM users WHERE id=? AND role='student'", (uid,)).fetchone()
+    r = c.execute("SELECT id AS uid, username AS no, name FROM v_users WHERE id=? AND role='student'", (uid,)).fetchone()
     c.close()
     return dict(r) if r else None
 
@@ -671,14 +705,14 @@ def student_subs(uid):
     c = conn()
     rows = c.execute(
         "SELECT s.*, COALESCE(t.title,'') AS task_title, COALESCE(t.subject,'') AS subject "
-        "FROM subs s LEFT JOIN tasks t ON t.id=s.task_id WHERE s.uid=? ORDER BY s.id", (uid,)).fetchall()
+        "FROM v_subs s LEFT JOIN v_tasks t ON t.id=s.task_id WHERE s.uid=? ORDER BY s.id", (uid,)).fetchall()
     c.close()
     return add_ranges(sorted(_with_attempt(rows), key=lambda r: -r["id"]))
 
 
 def set_note(sid, note):
     c = conn()
-    c.execute("UPDATE subs SET note=? WHERE id=?", (note, sid))
+    c.execute("UPDATE subs SET note=? WHERE id=? AND id IN (SELECT id FROM v_subs)", (note, sid))
     c.commit()
     c.close()
 
@@ -686,7 +720,7 @@ def set_note(sid, note):
 # ---------------- 错题本 ----------------
 def item_by_id(item_id):
     c = conn()
-    row = c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+    row = c.execute("SELECT * FROM v_items WHERE id=?", (item_id,)).fetchone()
     c.close()
     return dict(row) if row else None
 
@@ -695,7 +729,7 @@ def item_owner(item_id):
     """这道题属于哪个学生（用来判断能不能看）。"""
     c = conn()
     row = c.execute(
-        "SELECT s.uid FROM items i JOIN subs s ON s.id=i.sub_id WHERE i.id=?", (item_id,)
+        "SELECT s.uid FROM v_items i JOIN v_subs s ON s.id=i.sub_id WHERE i.id=?", (item_id,)
     ).fetchone()
     c.close()
     return row["uid"] if row else None
@@ -713,9 +747,9 @@ def _latest_ok_subs(where="", args=()):
     c = conn()
     rows = c.execute(
         "SELECT s.*, t.title AS task_title, t.subject AS subject "
-        "FROM subs s JOIN tasks t ON t.id=s.task_id "
+        "FROM v_subs s JOIN v_tasks t ON t.id=s.task_id "
         "WHERE s.status='ok' AND s.verify!='pending' "
-        "  AND s.id=(SELECT MAX(s2.id) FROM subs s2 WHERE s2.uid=s.uid AND s2.task_id=s.task_id "
+        "  AND s.id=(SELECT MAX(s2.id) FROM v_subs s2 WHERE s2.uid=s.uid AND s2.task_id=s.task_id "
         "            AND s2.status IN ('ok','check')) " + where +
         " ORDER BY s.no",
         args,
@@ -730,7 +764,7 @@ def _items_of(sub_ids):
     marks = ",".join("?" * len(sub_ids))
     c = conn()
     rows = c.execute(
-        "SELECT * FROM items WHERE sub_id IN (%s) ORDER BY sub_id, seq" % marks, tuple(sub_ids)
+        "SELECT * FROM v_items WHERE sub_id IN (%s) ORDER BY sub_id, seq" % marks, tuple(sub_ids)
     ).fetchall()
     c.close()
     out = {}
@@ -745,7 +779,7 @@ def mark_mastered(uid, item_id, mastered):
     cur = c.execute(
         "UPDATE items SET mastered=? WHERE id=? AND correct=0 "
         "AND (fixed=1 OR (need_review=0 AND conf>=?)) "
-        "AND sub_id IN (SELECT id FROM subs WHERE uid=? AND status='ok' AND verify!='pending')",
+        "AND sub_id IN (SELECT id FROM v_subs WHERE uid=? AND status='ok' AND verify!='pending')",
         (int(mastered), item_id, REVIEW_CONF, uid),
     )
     c.commit()
@@ -761,7 +795,7 @@ def wrong_book(uid=None):
     items = _items_of([s["id"] for s in subs])
 
     c = conn()
-    users = {r["id"]: dict(r) for r in c.execute("SELECT * FROM users WHERE role='student'").fetchall()}
+    users = {r["id"]: dict(r) for r in c.execute("SELECT * FROM v_users WHERE role='student'").fetchall()}
     c.close()
 
     people = {}

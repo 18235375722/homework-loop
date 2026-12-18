@@ -50,10 +50,10 @@ def matrix(tid):
 def quality(tid):
     # 旧题缺少原始事件，不能把教师核定后的结果冒充自动判读。
     with closing(db.conn()) as c:
-        records = c.execute("SELECT i.*,s.verify,s.status FROM items i JOIN subs s ON s.id=i.sub_id "
+        records = c.execute("SELECT i.*,s.verify,s.status FROM items i JOIN v_subs s ON s.id=i.sub_id "
                             "WHERE s.task_id=? AND s.status IN ('ok','check') AND s.verify!='pending'", (tid,)).fetchall()
         audits = c.execute("SELECT a.*,e.verdict AS first_vote FROM audits a JOIN items i ON i.id=a.item_id "
-                           "JOIN subs s ON s.id=i.sub_id LEFT JOIN grade_events e ON e.item_id=i.id "
+                           "JOIN v_subs s ON s.id=i.sub_id LEFT JOIN grade_events e ON e.item_id=i.id "
                            "AND e.stage IN ('初判','单次判读') WHERE s.task_id=?", (tid,)).fetchall()
         trial = c.execute("SELECT * FROM trials WHERE task_id=?", (tid,)).fetchone()
     subs = db.list_subs(tid)
@@ -87,8 +87,8 @@ def weekly():
             if not item["correct"]:
                 counts[item["point"] or "综合"] += 1
     with closing(db.conn()) as c:
-        reviews = c.execute("SELECT count(*) FROM grade_events WHERE stage='教师核定' AND at>=?", (start,)).fetchone()[0]
-        responses = c.execute("SELECT count(*),sum(correct) FROM practices WHERE at>=?", (start,)).fetchone()
+        reviews = c.execute("SELECT count(*) FROM grade_events WHERE sid IN (SELECT id FROM v_subs) AND stage='教师核定' AND at>=?", (start,)).fetchone()[0]
+        responses = c.execute("SELECT count(*),sum(correct) FROM practices WHERE lesson IN (SELECT id FROM v_lessons) AND at>=?", (start,)).fetchone()
     return dict(start=start, end=today.isoformat(), tasks=len({s["task_id"] for s in rows}),
                 people=len({s["uid"] for s in rows}), subs=len(rows), subjects=subjects.most_common(),
                 average=round(statistics.mean(s["score"] for s in rows),1) if rows else None,
@@ -96,7 +96,7 @@ def weekly():
 
 
 def lesson_details(c, lid):
-    l = c.execute("SELECT * FROM lessons WHERE id=?", (lid,)).fetchone()
+    l = c.execute("SELECT * FROM v_lessons WHERE id=?", (lid,)).fetchone()
     if not l:
         raise HTTPException(404, "找不到讲评课")
     lesson = dict(l)
@@ -138,10 +138,12 @@ def suggest(subject, point, cause):
         raise HTTPException(503,"暂时无法出题，可继续手动编写")
 
 
-def mark(c, lid, uid, step, response, paper):
-    target = c.execute("SELECT t.*,l.cards,l.published FROM targets t JOIN lessons l ON t.lesson=l.id "
+def mark(c, lid, uid, step, response, paper, *, simulated_at=None):
+    at = simulated_at or db.now()
+    day = date.fromisoformat(at[:10]) if simulated_at else date.today()
+    target = c.execute("SELECT t.*,l.cards,l.published FROM targets t JOIN v_lessons l ON t.lesson=l.id "
                        "WHERE t.lesson=? AND t.uid=?", (lid,uid)).fetchone()
-    if type(step) is not int or not target or target["step"]!=step or step not in (0,1,2) or target["due"]>date.today().isoformat():
+    if type(step) is not int or not target or target["step"]!=step or step not in (0,1,2) or target["due"]>day.isoformat():
         raise HTTPException(409, "任务已更新或尚未到复测日期，请刷新")
     level = target["level"] if not step else 2+step
     card = json.loads(target["cards"])[level]
@@ -154,8 +156,8 @@ def mark(c, lid, uid, step, response, paper):
         answer = clean(response,100)
         ok = answer == card["a"] or equivalent(answer, card["a"]) is True
     c.execute("INSERT INTO practices(lesson,uid,step,level,response,correct,at,via) VALUES(?,?,?,?,?,?,?,?)",
-              (lid,uid,step,level,answer,int(ok),db.now(),"纸笔" if paper is not None else "在线"))
-    due = (date.today()+timedelta(days=(3,4,0)[step])).isoformat()
+              (lid,uid,step,level,answer,int(ok),at,"模拟" if simulated_at else ("纸笔" if paper is not None else "在线")))
+    due = (day+timedelta(days=(3,4,0)[step])).isoformat()
     c.execute("UPDATE targets SET step=step+1,due=? WHERE lesson=? AND uid=?", (due,lid,uid))
     return dict(correct=ok, answer=card["a"], due=due)
 
@@ -178,15 +180,22 @@ def register(app, need, static):
     @app.get("/api/studio/{tid}")
     def studio(request: Request, tid:int):
         teacher(request)
+        if tid and not db.task_by_id(tid):
+            raise HTTPException(404,"此作业不在当前班级或学科")
         people, points = matrix(tid)
         with closing(db.conn()) as c:
             lessons = [dict(r) for r in c.execute(
-                "SELECT l.id,l.point,l.title,l.published,count(*) AS n,sum(t.step>0) AS done FROM lessons l "
+                "SELECT l.id,l.point,l.title,l.published,count(*) AS n,sum(t.step>0) AS done FROM v_lessons l "
                 "JOIN targets t ON l.id=t.lesson WHERE l.task_id=? GROUP BY l.id ORDER BY l.id DESC",(tid,))]
+            history = c.execute(
+                "SELECT l.id,l.point FROM v_lessons l JOIN v_tasks t ON l.task_id=t.id "
+                "WHERE t.subject=(SELECT subject FROM v_tasks WHERE id=?) AND t.paper!='' "
+                "AND EXISTS(SELECT 1 FROM targets x WHERE x.lesson=l.id AND x.step=3) "
+                "ORDER BY l.id DESC LIMIT 1", (tid,)).fetchone()
             queue = [dict(r) for r in c.execute("SELECT sid,state,retries FROM grade_jobs g "
-                                               "JOIN subs s ON s.id=g.sid WHERE s.task_id=? ORDER BY sid",(tid,))]
+                                               "JOIN v_subs s ON s.id=g.sid WHERE s.task_id=? ORDER BY sid",(tid,))]
         return dict(people=people, points=points, quality=quality(tid), week=weekly(), lessons=lessons,
-                    today=date.today().isoformat(), queue=queue)
+                    today=date.today().isoformat(), queue=queue, example=dict(history) if history else None)
 
     @app.post("/api/studio/{tid}/trial")
     def trial(request:Request, tid:int, payload:dict):
@@ -202,7 +211,7 @@ def register(app, need, static):
     def sample(request:Request,tid:int):
         teacher(request)
         with closing(db.conn()) as c:
-            r=c.execute("SELECT i.id,i.no,i.answer,i.point,s.photo FROM items i JOIN subs s ON s.id=i.sub_id "
+            r=c.execute("SELECT i.id,i.no,i.answer,i.point,s.photo FROM items i JOIN v_subs s ON s.id=i.sub_id "
                         "WHERE s.task_id=? AND s.verify!='pending' AND s.status IN ('ok','check') "
                         "AND i.id NOT IN (SELECT item_id FROM audits) "
                         "AND EXISTS(SELECT 1 FROM grade_events e WHERE e.item_id=i.id AND e.stage IN ('初判','单次判读')) "
@@ -216,7 +225,7 @@ def register(app, need, static):
             raise HTTPException(400,"请先独立判定")
         with closing(db.conn()) as c,c:
             record=c.execute("SELECT e.* FROM grade_events e JOIN items i ON i.id=e.item_id "
-                             "JOIN subs s ON s.id=e.sid WHERE e.item_id=? AND s.task_id=? AND s.verify!='pending' "
+                             "JOIN v_subs s ON s.id=e.sid WHERE e.item_id=? AND s.task_id=? AND s.verify!='pending' "
                              "AND stage IN ('初判','复核','单次判读') ORDER BY e.id DESC LIMIT 1",
                              (payload.get("id"),tid)).fetchone()
             if not record or not c.execute("INSERT OR IGNORE INTO audits VALUES(?,?,?,?,?,?)",
@@ -279,7 +288,7 @@ def register(app, need, static):
             raise HTTPException(400, "请核对作答与判定")
         with closing(db.conn()) as c,c:
             c.execute("BEGIN IMMEDIATE")
-            row=c.execute("SELECT correct FROM practices WHERE id=? AND lesson=?", (pid,lid)).fetchone()
+            row=c.execute("SELECT correct FROM practices WHERE id=? AND lesson=? AND lesson IN (SELECT id FROM v_lessons)", (pid,lid)).fetchone()
             if not row:
                 raise HTTPException(404,"无此作答")
             if row["correct"]!=verdict:
@@ -297,7 +306,7 @@ def register(app, need, static):
         today=date.today().isoformat()
         with closing(db.conn()) as c:
             for r in c.execute("SELECT t.*,l.point,l.title,l.guide,l.cards FROM targets t "
-                               "JOIN lessons l ON t.lesson=l.id WHERE t.uid=? ORDER BY t.step=3,t.due,t.lesson DESC",
+                               "JOIN v_lessons l ON t.lesson=l.id WHERE t.uid=? ORDER BY t.step=3,t.due,t.lesson DESC",
                                (user["id"],)):
                 row=dict(r)
                 cards=json.loads(row.pop("cards"))
