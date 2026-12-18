@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>知芽</title>
+<title>知芽 · 教师协同批改与精准讲评系统</title>
 <style>
 :root{
   --brand:#16a06a;--brand-d:#0f8455;--brand-soft:#eefaf4;--brand-line:#cdeade;
@@ -407,6 +407,7 @@ progress::-webkit-progress-bar{background:#deede5}progress::-webkit-progress-val
  #printwrap .row{gap:6px;padding:8px!important}#pframe,#printwrap .preview-area{height:calc(100dvh - 160px)!important}
 }
 </style>
+<link rel="stylesheet" href="/studio.css">
 </head>
 <body>
 
@@ -441,6 +442,7 @@ progress::-webkit-progress-bar{background:#deede5}progress::-webkit-progress-val
 </div></div>
 <div id="toast"></div>
 
+<script src="/studio.js"></script>
 <script>
 /* ================= 基础 ================= */
 const app = document.getElementById('app');
@@ -666,18 +668,18 @@ async function api(path, opts){
   const r = await fetch(path, Object.assign({credentials:'same-origin'}, opts || {}));
   let j = null;
   try { j = await r.json(); } catch(e){}
-  if (!r.ok || (j && j.ok === false)) throw new Error((j && j.error) || '请求失败');
+  if (!r.ok || (j && j.ok === false)) throw new Error((j && (j.error || (typeof j.detail==='string'&&j.detail))) || '请求失败');
   return j;
 }
 
 /* ================= 登录 ================= */
-let loginTab = 'student';
+let loginTab = 'teacher';
 
 function loginView(){
   return `<div class="auth"><div class="auth-shell">
     <section class="cover"><div class="logo">${brand}</div>
       <h2>每一道错题，<br>都会长成<em>新芽。</em></h2>
-      <p>课堂作业与学习成长记录</p>
+      <p>教师协同批改与精准讲评系统</p>
       <svg class="garden" viewBox="0 0 520 328" aria-hidden="true" fill="none">
   <defs>
     <linearGradient id="leaf" x2="1" y2="1"><stop stop-color="#a9d55b"/><stop offset=".55" stop-color="#53b66b"/><stop offset="1" stop-color="#197b56"/></linearGradient>
@@ -711,8 +713,8 @@ function loginView(){
     <h1>欢迎回来</h1>
     <div class="sub">${loginTab==='student'?'提交作业，看看哪些题值得再练。':'查看班级学情，准备下一次讲评。'}</div>
     <div class="seg">
-      <button class="${loginTab==='student'?'on':''}" onclick="setLoginTab('student')">学生登录</button>
       <button class="${loginTab==='teacher'?'on':''}" onclick="setLoginTab('teacher')">老师登录</button>
+      <button class="${loginTab==='student'?'on':''}" onclick="setLoginTab('student')">学生登录</button>
     </div>
     <label class="f"><span>${loginTab==='student'?'学号':'账号'}</span>
       <input type="text" id="lg-user" autofocus autocomplete="off" placeholder="${loginTab==='student'?'例如 01':'teacher'}"
@@ -745,6 +747,7 @@ async function logout(){
   try{ await api('/api/logout', {method:'POST'}); }catch(e){}
   clearTimeout(window._verT);
   closeModal(); closePrint(); closePhoto();
+  releaseBatch();lesson=null;endProject();
   S = freshState();
   render();
 }
@@ -755,7 +758,7 @@ async function boot(){
     const st = await api('/api/state');
     S.state = st; S.role = st.role; S.name = st.name;
     S.tid = st.task ? st.task.id : 0;
-    S.tab = 'all';
+    S.tab = 'studio';clearDesk();
     render();
     // 学生：网络断过、或刷新了页面，只要还有一份在批改/复核，就接着轮询
     if (st.role === 'student'){
@@ -813,6 +816,7 @@ function statusTag(s){
 }
 
 function studentView(){
+  if (S.stab === 'growth') return growthView();
   if (S.stab === 'wrong') return wrongPage();
   const t = S.state.task;
   const subs = S.state.subs || [];
@@ -847,7 +851,7 @@ function studentView(){
         <td class="muted">${esc(s.at)}</td>
         <td>${s.photo?`<img class="thumb clickable" src="/uploads/${s.photo}" alt="点开放大" onclick="viewPhoto('/uploads/${s.photo}')">`:'<span class="nopic"></span>'}</td>
         <td>${statusTag(s)}</td>
-        <td>${s.status==='ok'||s.status==='check'?`<span class="score hi">${s.score}</span>`:'<span class="muted">—</span>'}</td>
+        <td>${s.status==='ok'||s.status==='check'?`<span class="score hi">${scoreText(s)}</span>`:'<span class="muted">—</span>'}</td>
         <td><a class="link" onclick="openSub(${s.id})">查看</a></td>
       </tr>`).join('')}</tbody></table>
     </div>` : ''}
@@ -872,13 +876,15 @@ function submitCard(){
         <div class="t2">正对纸面、光线均匀，整页拍完整</div>
       </div>
       <input type="file" id="f" accept="image/*" style="display:none">
-      ${S.file?`<div class="preview"><img src="${S.file.url}" alt="预览">
+      ${S.file?`<div class="preview"><div class="sheetThumb"><img src="${S.file.url}" alt="预览"><i id="studentCover"></i></div>
+        <label class="f"><span>请遮住身份信息，勿遮挡题目</span><select id="studentMask" onchange="$('studentCover').style.height=this.value+'%'">
+        <option value="0">不遮盖</option><option value="6">遮盖顶部 6%</option><option value="10">遮盖顶部 10%</option><option value="15">遮盖顶部 15%</option><option value="20">遮盖顶部 20%</option></select></label>
         <div class="muted" style="margin-top:6px">${esc(S.file.name)}　<a class="link" onclick="clearFile()">重新选择</a></div></div>`:''}
     `:`
       <label class="f"><span>作答内容</span><textarea id="tx" placeholder="把答案写在这里"></textarea></label>
     `}
     <button class="btn red block" style="margin-top:18px" id="sub-btn" onclick="submitWork()">提交作业</button>
-    <div class="muted" style="text-align:center;margin-top:10px">提交后自动批改，通常十几秒。交完还能重新提交，老师那边都能看到。</div>
+    <div class="muted" style="text-align:center;margin-top:10px">照片或文字将交给外部服务批改，请先遮住身份信息。每次提交均会保留。</div>
   </div>`;
 }
 
@@ -944,22 +950,6 @@ function checkPhoto(blob){
   });
 }
 
-function compress(blob, maxSide){
-  return new Promise(res => {
-    const img = new Image(), url = URL.createObjectURL(blob);
-    img.onload = () => {
-      const k = Math.min(1, (maxSide||1100)/Math.max(img.width,img.height));
-      if (k >= 1){ URL.revokeObjectURL(url); return res(blob); }
-      const cv = document.createElement('canvas');
-      cv.width = Math.round(img.width*k); cv.height = Math.round(img.height*k);
-      cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
-      cv.toBlob(b => { URL.revokeObjectURL(url); res(b||blob); }, 'image/jpeg', 0.8);
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); res(blob); };
-    img.src = url;
-  });
-}
-
 async function submitWork(){
   const btn = $('sub-btn');
   const tx = $('tx');
@@ -974,12 +964,12 @@ async function submitWork(){
     if (S.mode === 'photo'){
       btn.textContent = '正在检查照片…';
       const q = await checkPhoto(S.file.blob);
-      if (q.score < 60){
+      if (!Number.isFinite(q.score) || q.score < 60){
         toast((q.issues.join('、') || '照片不够清晰') + '，请重拍后再交');
         btn.disabled = false; btn.textContent = '提交作业';
         return;
       }
-      fd.append('photo', await compress(S.file.blob), 'work.jpg');
+      fd.append('photo', await preparePhoto(S.file.blob,Number($('studentMask')?.value||0)), 'work.jpg');
       fd.append('quality', q.score);
       fd.append('issues', q.issues.join('、'));
     } else {
@@ -1059,7 +1049,7 @@ function verdictTag(i){
 }
 function resultCard(s){
   if (s.status === 'grading')
-    return `<div class="card"><div class="msg info"><b>正在批改</b>作业已收下，正在逐题识别和判分，通常十几秒，页面会自动更新。</div>
+    return `<div class="card"><div class="msg info"><b>正在批改</b>作业已收下，正在逐题识别和判分，完成后页面会自动更新。</div>
       <button class="btn block" disabled id="grading-btn">正在批改…已等 0 秒</button></div>`;
   if (s.status === 'blur')
     return `<div class="card"><div class="msg warn"><b>这张照片看不清</b>${esc(s.note||'照片太模糊')}，请重拍一张再交。</div>
@@ -1069,13 +1059,12 @@ function resultCard(s){
       <button class="btn red" onclick="retry()">重试</button></div>`;
 
   const items = s.items || [];
-  const right = items.filter(i => i.correct).length;
   return `<div class="card">
     <div class="result-head">
-      <div><div class="muted">本次得分</div>
-        <div class="big-score">${s.score}<small> / 100</small></div></div>
+      <div><div class="muted">${s.status==='check'?'得分区间':s.verify==='pending'?'初步得分':'本次得分'}</div>
+        <div class="big-score">${scoreText(s)}<small> / 100</small></div></div>
       <div class="spacer"></div>
-      <div class="muted" style="text-align:right">答对 ${right} / ${items.length} 题</div>
+      <div class="muted" style="text-align:right">${s.verify==='pending'?'初判答对':'已确认答对'} ${items.filter(i=>i.correct&&!needsReview(i)).length} / ${items.length} 题</div>
     </div>
     ${s.verify === 'pending' ? `<div class="msg info" style="margin-top:12px"><b>分数已经出来了</b>后台还在复核，个别题如果改判，分数会自动微调，不用刷新。</div>` : ''}
     ${s.summary?`<div class="sum"><b>老师评语</b>${nl(s.summary)}</div>`:''}
@@ -1100,17 +1089,19 @@ function resultCard(s){
 function teacherView(){
   const st = S.state, t = st.task;
   const subs = st.subs || [];
-  const blur = subs.filter(s => s.status === 'blur').length;
-  const check = subs.filter(s => s.status === 'check').length;
-  const done = subs.filter(s => s.status === 'ok' || s.status === 'check').length;
-
   // 有作业还在后台复核：每 4 秒自己刷新一次，复核完自动停
   clearTimeout(window._verT);
   if (subs.some(s => s.verify === 'pending' || s.status === 'grading')){
-    window._verT = setTimeout(() => refreshState(S.tid), 4000);
+    window._verT = setTimeout(function pollTeacher(){
+      if(S.role!=='teacher')return;
+      if($('trialForm')?.dataset.edited || S.tab==='class'|| S.tab==='students'){
+        window._verT=setTimeout(pollTeacher,4000);return;
+      }
+      refreshState(S.tid);
+    }, 4000);
   }
 
-  return `<div class="wrap">
+  return `<div class="wrap workspace">
     <div class="card hero">
       <div class="row">
         <div style="min-width:260px">
@@ -1132,30 +1123,23 @@ function teacherView(){
         </div>`:''}
       </div>
       <div class="ops">
-        <button class="op main" onclick="openTaskModal()">${icon('plus')}新建作业</button>
+        ${t?`<button class="op main" onclick="openBatch()">${icon('camera')}批量收卷</button>`:''}
+        <button class="op ${!t?'main':''}" onclick="openTaskModal()">${icon('plus')}新建作业</button>
         <button class="op" onclick="openLottery()" title="随机抽一位同学回答问题">${icon('draw')}随机点名</button>
         <button class="op ${S.tab==='class'?'on':''}" onclick="setTab('class')">${icon('group')}我的班级</button>
         ${t?`<button class="op" onclick="openPrint()">${icon('export')}导出讲评</button>`:''}
       </div>
     </div>
 
-    <div class="stats">
-      ${[['book',subs.length,'已提交'],['check',done,'已批改'],['camera',blur,'需重拍'],['clock',check,'待确认']]
-        .map(([ic,num,label],idx)=>`<div class="stat ${idx>1&&num?'r':''}"><div class="metric">${icon(ic)}</div><div><b>${num}</b><span>${label}</span></div></div>`).join('')}
-    </div>
-
-    ${S.tab==='class' ? classView() : `
-    <div class="tabs">
-      <button class="tab ${S.tab==='all'?'on':''}" onclick="setTab('all')">全部提交</button>
-      <button class="tab ${S.tab==='todo'?'on':''}" onclick="setTab('todo')">待处理${blur+check?' '+(blur+check):''}</button>
-      <button class="tab ${S.tab==='students'?'on':''}" onclick="setTab('students')">全部学生</button>
-    </div>
-    ${S.tab==='students' ? studentsTabView() : listView(S.tab==='todo' ? subs.filter(s=>s.status!=='ok') : subs)}`}
+    ${teacherNav()}
+    ${S.tab==='class'?classView():S.tab==='students'?studentsTabView():
+      S.tab==='all'||S.tab==='todo'?listView(S.tab==='todo'?subs.filter(s=>['blur','check','error'].includes(s.status)):subs):lessonPanel()}
   </div>`;
 }
 
 async function setTab(t){
   S.tab = t;
+  if(['studio','quality','week'].includes(t))clearDesk();
   if (t === 'class'){
     render();
     try{ S.cls = await api('/api/class'); }catch(e){ toast(e.message); }
@@ -1188,7 +1172,7 @@ function studentsTabView(){
       return `<div class="card"><div class="empty">正在打开该同学的作业…</div></div>`;
     }
     const d = S.stuInfo || {name:'', no:''}, subs = S.stuSubs || [];
-    const scored = subs.filter(s=>s.status==='ok'||s.status==='check').map(s=>s.score);
+    const scored = subs.filter(s=>s.status==='ok'&&s.verify!=='pending').map(s=>s.score);
     const avg = scored.length ? (scored.reduce((a,b)=>a+b,0)/scored.length).toFixed(1) : 0;
     const rows = subs.map(s=>`<tr>
       <td>${esc(s.task_title || '（已删除的作业）')}</td>
@@ -1196,7 +1180,7 @@ function studentsTabView(){
       <td>${s.photo?`<img class="thumb clickable" src="/uploads/${s.photo}" alt="点开放大" onclick="viewPhoto('/uploads/${s.photo}')">`:'<span class="nopic"></span>'}</td>
       <td class="muted">${s.quality}</td>
       <td>${statusTag(s)}</td>
-      <td>${s.status==='ok'||s.status==='check'?`<span class="score ${s.score>=80?'hi':''}">${s.score}</span>`:'<span class="muted">—</span>'}</td>
+      <td>${s.status==='ok'||s.status==='check'?`<span class="score ${s.score>=80?'hi':''}">${scoreText(s)}</span>`:'<span class="muted">—</span>'}</td>
       <td class="muted">${esc(s.at)}</td>
       <td><a class="link" onclick="openSub(${s.id})">查看</a></td>
     </tr>`).join('');
@@ -1230,7 +1214,7 @@ function studentsTabView(){
         <td class="mono">${esc(s.no)}</td>
         <td>${esc(s.name)}</td>
         <td>${s.cur_status==='none'?'<span class="tag">未交</span>':statusTag({status:s.cur_status, verify:s.cur_verify})}</td>
-        <td>${s.cur_status==='ok'||s.cur_status==='check'?`<span class="score ${s.cur_score>=80?'hi':''}">${s.cur_score}</span>`:'<span class="muted">—</span>'}</td>
+        <td>${s.cur_status==='ok'||s.cur_status==='check'?`<span class="score ${s.cur_score>=80?'hi':''}">${s.cur_status==='check'?'待核定':s.cur_score}</span>`:'<span class="muted">—</span>'}</td>
         <td class="muted">${s.subs} 次</td>
         <td class="muted">${s.avg}</td>
         <td><a class="link">查看作业 →</a></td>
@@ -1267,7 +1251,7 @@ function listView(rows){
       <td>${s.photo?`<img class="thumb clickable" src="/uploads/${s.photo}" alt="点开放大" onclick="viewPhoto('/uploads/${s.photo}')">`:'<span class="nopic"></span>'}</td>
       <td class="muted">${s.quality}</td>
       <td>${statusTag(s)}</td>
-      <td>${s.status==='ok'||s.status==='check'?`<span class="score ${s.score>=80?'hi':''}">${s.score}</span>`:'<span class="muted">—</span>'}</td>
+      <td>${s.status==='ok'||s.status==='check'?`<span class="score ${s.score>=80?'hi':''}">${scoreText(s)}</span>`:'<span class="muted">—</span>'}</td>
       <td class="muted">${esc(s.at)}</td>
       <td><a class="link" onclick="openSub(${s.id})">查看</a><a class="link del" onclick="delSub(${s.id},${s.attempt||1})">删除</a></td>
     </tr>`).join('')}</tbody></table></div>`;
@@ -1343,7 +1327,7 @@ async function loadStats(){
 }
 
 /* ---------------- 弹层 ---------------- */
-function closeModal(){ $('mask').classList.remove('on'); $('modal').innerHTML=''; $('modal').dataset.kind=''; }
+function closeModal(){ if(sending)return; if($('modal').dataset.kind==='batch')releaseBatch(); $('mask').classList.remove('on'); $('modal').innerHTML=''; $('modal').dataset.kind=''; }
 
 async function openSub(id){
   try{
@@ -1355,7 +1339,7 @@ async function openSub(id){
     const splitN = items.filter(i=>i.disagree && !i.fixed && !needsReview(i)).length;
     const rows = items.map(i=>{
       const need = needsReview(i);
-      const why = need ? '定稿把握不到六成，请核对' : (i.disagree ? '两次判读有分歧，已取更可信的一方' : '');
+      const why = need ? esc(i.reason||'请核对原卷') : (i.disagree ? '两次判读有分歧，已取更可信的一方' : '');
       return `<tr class="${need?'need':''}">
       <td>${esc(i.no)}${(need||(!i.fixed && i.disagree))?`<span class="dotneed" title="${why}"></span>`:''}</td><td>${esc(i.point)}</td>
       <td class="mono">${esc(i.answer)}</td>
@@ -1366,7 +1350,11 @@ async function openSub(id){
         <button class="${i.correct?'on g':''}" onclick="fixItem(${i.id},1)">判对</button>
         <button class="${i.correct?'':'on'}" onclick="fixItem(${i.id},0)">判错</button></span>
         <a class="link" style="margin-left:8px;color:#999" onclick="delItem(${i.id})">删这题</a></td>`:''}
-    </tr>${i.analysis?`<tr class="ana"><td colspan="${canFix?7:6}">
+    </tr>${canFix?`<tr class="ana"><td colspan="7">
+      ${need?`<b class="amber">${why}</b>　`:''}${i.math_check?`数学校验 · ${esc(i.math_check)}　`:''}
+      <details><summary>判读记录 · ${i.fixed?'已核定':s.verify==='pending'?'复核中':s.verify==='single'?'单次判读':need?'待核定':'已完成'}</summary>
+      ${(s.events||[]).filter(x=>x.item_id===i.id).map(x=>`<div>${esc(x.at)}　${esc(x.stage)} · ${x.verdict?'对':'错'} ${x.conf==null?'':Math.round(x.conf*100)+'%'} ${esc(x.reason)}</div>`).join('')||'旧记录无判读明细'}</details></td></tr>`:''}
+    ${i.analysis?`<tr class="ana"><td colspan="${canFix?7:6}">
       <span class="ana-tag">解析</span>${nl(i.analysis)}</td></tr>`:''}`;
     }).join('');
 
@@ -1381,15 +1369,15 @@ async function openSub(id){
             :`<div class="nopic" style="width:100%;height:150px"></div><div class="muted" style="margin-top:6px">清晰度 ${s.quality}</div>`}
         </div>
         <div style="flex:1;min-width:260px">
-          ${s.status==='grading'?`<div class="msg info"><b>正在批改</b>这份作业还在处理中，20~40 秒后再点开看。</div>`
+          ${s.status==='error'?`<div class="msg warn">${esc(s.note||'请重新提交')}</div>`:s.status==='grading'?`<div class="msg info"><b>正在批改</b>这份作业还在处理中，请稍后再查看。</div>`
           :s.status==='blur'?`<div class="msg warn"><b>无法批改</b>${esc(s.note)}</div>
             ${canFix?`<button class="btn sm line" onclick="notifyRedo(${s.id})">通知学生重拍</button>`:''}`
           :`<div class="row" style="margin-bottom:10px">
-              <div><div class="muted">得分</div><div style="font-size:30px;font-weight:600;color:var(--brand)">${s.score}</div></div>
+              <div><div class="muted">得分</div><div style="font-size:30px;font-weight:600;color:var(--brand)">${scoreText(s)}</div></div>
               <div class="spacer"></div>
-              <div class="muted" style="text-align:right">答对 ${items.filter(i=>i.correct).length}/${items.length} 题</div>
+              <div class="muted" style="text-align:right">${s.verify==='pending'?'初判答对':'已确认答对'} ${items.filter(i=>i.correct&&!needsReview(i)).length}/${items.length} 题</div>
             </div>
-            ${canFix&&needN?`<div class="needsum"><b>${needN} 题待您核对</b>把握不到六成的题已标出，判对/判错点一下即可。</div>`:''}
+            ${canFix&&needN?`<div class="needsum"><b>${needN} 题待您核对</b>请核对高亮题目。分数区间包含未确认题。</div>`:''}
             ${canFix&&!needN&&splitN?`<div class="needsum ok"><b>${splitN} 题复核时有分歧</b>已按更可信的一方定稿，觉得不对可以在这里改判。</div>`:''}
             <div style="overflow:auto"><table class="t${canFix?' fixable':''}">
               <thead><tr><th>题</th><th>知识点</th><th>作答</th><th>正确答案</th><th>判定</th><th>错因</th>${canFix?'<th>核定</th>':''}</tr></thead>
@@ -1555,7 +1543,7 @@ async function createTask(){
   if (f && f.files[0]) fd.append('answer_photo', f.files[0], 'ans.jpg');
   try{
     const j = await api('/api/tasks', {method:'POST', body: fd});
-    closeModal(); S.tab = "all"; await refreshState(j.task.id);
+    closeModal(); S.tab = "studio"; await refreshState(j.task.id);
     toast('已创建，提交码 ' + j.task.code);
   }catch(e){ toast(e.message); }
 }
@@ -1690,12 +1678,13 @@ async function refreshState(tid){
     const st = await api('/api/state' + q);
     if (session !== S || st.role !== S.role) return;
     S.state = st; S.role = st.role;
+    clearDesk();
     S.tid = st.task ? st.task.id : 0;
     render();
   }catch(e){}
 }
 
-function switchTask(tid){ S.tab = 'all'; refreshState(tid); }
+function switchTask(tid){ S.tab = 'studio'; refreshState(tid); }
 
 /* ================= 错题本 / 我的班级 ================= */
 function pointStat(wrongs){
@@ -1786,6 +1775,7 @@ function rerenderWrong(){
 /* ---------- 学生端错题本 ---------- */
 async function setStab(t){
   S.stab = t;
+  if(t==='growth'){render();return loadGrowth()}
   if (t === 'wrong') return reloadWrong();
   render();
 }
@@ -1805,9 +1795,10 @@ async function reloadWrong(){
   if (S.stab === 'wrong') render();
 }
 function studentTabs(){
-  return `<div class="tabs" style="margin-top:0">
-    <button class="tab ${S.stab !== 'wrong' ? 'on' : ''}" onclick="setStab('work')">${icon('camera')}交作业</button>
+  return `<div class="tabs learnerTabs" style="margin-top:0">
+    <button class="tab ${S.stab === 'work' ? 'on' : ''}" onclick="setStab('work')">${icon('camera')}交作业</button>
     <button class="tab ${S.stab === 'wrong' ? 'on' : ''}" onclick="setStab('wrong')">${icon('book')}我的错题本${S.wb && S.wb.wrong ? '　' + S.wb.wrong : ''}</button>
+    <button class="tab ${S.stab==='growth'?'on':''}" onclick="setStab('growth')">${icon('seed')}成长计划</button>
   </div>`;
 }
 function bookContent(d, teacher=false){

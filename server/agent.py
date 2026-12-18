@@ -206,7 +206,7 @@ def _latest_per_student(task_id):
             continue
         if s["uid"] not in latest or s["attempt"] > latest[s["uid"]]["attempt"]:
             latest[s["uid"]] = s
-    return list(latest.values())
+    return [s for s in latest.values() if s["status"]=="ok" and s["verify"]!="pending"]
 
 
 def t_list_tasks():
@@ -270,7 +270,7 @@ def t_student_list(task_id=0):
     rows = []
     for s in db.list_subs(task["id"]):
         rows.append({"name": s["name"], "no": s["no"], "attempt": s["attempt"],
-                     "status": s["status"], "score": s["score"], "at": s["at"]})
+                     "status": s["status"], "score": s["score"] if s["status"]=="ok" and s["verify"]!="pending" else None, "at": s["at"]})
     return {"task": task["title"], "rows": rows} if rows else {"task": task["title"], "rows": [], "note": "还没人交"}
 
 
@@ -283,6 +283,8 @@ def t_student_detail(name, task_id=0, attempt=0):
         return f"{name} 在这份作业里没有提交记录"
     s = mine[-1] if not attempt else (mine[min(int(attempt), len(mine)) - 1] if int(attempt) > 0 else mine[-1])
     d = db.sub_detail(s["id"])
+    if not d or d["status"]!="ok" or d["verify"]=="pending":
+        return "本次作业尚未定稿"
     return {
         "student": d["name"], "attempt": s["attempt"], "score": d["score"],
         "status": d["status"], "summary": d["summary"], "note": d["note"],
@@ -300,6 +302,8 @@ def t_handout(task_id=0):
     txt, _n = db.get_handout(task["id"])
     if not txt:
         return "这份作业还没有生成讲评提纲，老师可以在「错题统计」页点生成。"
+    if txt.startswith("{"):
+        return json.loads(txt).get("material", "暂无提纲")
     txt = re.sub(r"(?s)<(script|style).*?</\1>", "", txt)
     txt = re.sub(r"<[^>]+>", " ", txt)
     return re.sub(r"\s{2,}", " ", _html.unescape(txt)).strip()[:3000]
@@ -317,7 +321,7 @@ def s_my_subs(uid, task_id=0):
     subs = db.my_subs(task["id"], uid)
     return {"task": task["title"],
             "rows": [{"id": s["id"], "attempt": s["attempt"], "at": s["at"],
-                      "status": s["status"], "score": s["score"]} for s in subs]} if subs \
+                      "status": s["status"], "score": s["score"] if s["status"]=="ok" and s["verify"]!="pending" else None} for s in subs]} if subs \
         else {"task": task["title"], "rows": [], "note": "这份作业我还没交"}
 
 
@@ -334,6 +338,8 @@ def s_my_detail(uid, sub_id=0, task_id=0):
         if not subs:
             return "这份作业我还没交"
         d = db.sub_detail(subs[0]["id"])
+    if not d or d["status"]!="ok" or d["verify"]=="pending":
+        return "本次作业尚未定稿"
     return {"task": d["task_id"], "score": d["score"], "summary": d["summary"], "note": d["note"],
             "items": [{"seq": i["seq"], "point": i["point"], "student": i["answer"],
                        "correct_answer": i["correct_answer"], "ok": bool(i["correct"]),
@@ -354,7 +360,7 @@ def t_recent(task_id=0):
         "total": len(subs),
         "students": len(latest),
         "latest": [{"name": s["name"], "attempt": s["attempt"], "status": s["status"],
-                    "score": s["score"], "at": s["at"]} for s in newest],
+                    "score": s["score"] if s["status"]=="ok" and s["verify"]!="pending" else None, "at": s["at"]} for s in newest],
         "need_reshoot": [{"name": s["name"], "note": s["note"]} for s in latest.values() if s["status"] == "blur"],
         "need_check": [{"name": s["name"], "note": s["note"]} for s in latest.values() if s["status"] == "check"],
         "failed": [{"name": s["name"], "note": s["note"]} for s in latest.values() if s["status"] == "error"],
@@ -372,6 +378,9 @@ def t_compare(a, b, task_id=0):
             out[who] = "没有找到这个学生的提交"
             continue
         d = db.sub_detail(mine[-1]["id"])
+        if not d or d["status"]!="ok" or d["verify"]=="pending":
+            out[who]="尚未定稿"
+            continue
         out[who] = {
             "score": d["score"], "attempt": mine[-1]["attempt"],
             "wrong": [{"seq": i["seq"], "point": i["point"], "student": i["answer"],
@@ -389,7 +398,7 @@ def s_my_weak(uid):
         if not subs:
             continue
         d = db.sub_detail(subs[0]["id"])
-        if not d or d["status"] not in ("ok", "check"):
+        if not d or d["status"]!="ok" or d["verify"]=="pending":
             continue
         done += 1
         for i in d["items"]:
@@ -613,21 +622,79 @@ def _norm(messages):
     return hist
 
 
+class _Aliases:
+    """对外仅传当次对话的学生代号。本地查库、展示时还原，图片需上传前遮盖。"""
+    def __init__(self, role, uid):
+        students = db.students() if role == "teacher" else [db.student_by_uid(uid)]
+        self.by_no, self.by_name, self.show, self.lookup = {}, {}, {}, {}
+        for idx, s in enumerate(filter(None, students), 1):
+            code = f"学员Z{idx:04d}号"
+            no = s.get("username") or s.get("no")
+            self.by_no[no] = code
+            self.by_name[s["name"]] = code if s["name"] not in self.by_name else "同名学员"
+            self.show[code], self.lookup[code] = s["name"], no
+        self.codes = re.compile(r"学员Z\d{4,}号")
+        names = sorted((n for n in self.by_name if n),key=len,reverse=True)
+        self.pattern = re.compile("|".join(map(re.escape,names))) if names else None
+
+    def mask(self, text):
+        if self.pattern:
+            text = self.pattern.sub(lambda m:self.by_name[m[0]],text)
+        return re.sub(r"学号\s*[:：]?\s*([a-zA-Z0-9_-]+)",lambda m:self.by_no.get(m[1],m[0]),text)
+
+    def hide(self, obj):
+        if isinstance(obj, list):
+            return [self.hide(x) for x in obj]
+        if isinstance(obj, dict):
+            if obj.get("no") in self.by_no and "name" in obj:
+                obj = {**obj, "name":self.by_no[obj["no"]]}
+                del obj["no"]
+            if obj.get("type")=="image_url":
+                return obj
+            return {self.by_no.get(k, k):v if k in ("role","type") else self.hide(v) for k,v in obj.items()}
+        if isinstance(obj,str):
+            return self.mask(obj)
+        return obj
+
+    def restore(self, text):
+        return self.codes.sub(lambda m:self.show.get(m[0],m[0]),text)
+
+    def tool(self, role, uid, name, fn, args):
+        for k in ("name","a","b"):
+            if isinstance(args.get(k),str):
+                args[k]=self.lookup.get(args[k],args[k])
+        return self.hide(_run_tool(role, uid, name, fn, args))
+
+    def stream(self, chunks):
+        buf = ""
+        for part in chunks:
+            if part.get("content"):
+                buf += part["content"]
+                # 代号可能跨多个流式片段。
+                suffix = re.search(r"(?:学|学员|学员Z\d*)$", buf)
+                end = suffix.start() if suffix else len(buf)
+                part = {**part,"content":self.restore(buf[:end])}
+                buf = buf[end:]
+            yield part
+        if buf:
+            yield {"content":buf}
+
+
 def run(role, uid, name, messages, model_key=DEFAULT_MODEL):
     """messages: [{"role":"user"/"assistant","content":"..."}]，前端自己保存历史。"""
     USAGE.clear()
     tools = TOOLS_TEACHER if role == "teacher" else TOOLS_STUDENT
     sys_prompt = (SYS_TEACHER if role == "teacher" else SYS_STUDENT)
-    if role == "student":
-        sys_prompt += f"\n当前学生：{name}。"
-    convo = [{"role": "system", "content": sys_prompt}] + _norm(messages)
+    aliases = _Aliases(role,uid)
+    sys_prompt += "\n学生以学员代号标识，查询与回复时请原样保留代号。"
+    convo = [{"role": "system", "content": sys_prompt}] + aliases.hide(_norm(messages))
 
     used = []
     for _ in range(MAX_ROUNDS):
         msg = _chat(convo, tools, model_key)
         calls = msg.get("tool_calls") or []
         if not calls:
-            return {"ok": True, "reply": (msg.get("content") or "").strip(),
+            return {"ok": True, "reply": aliases.restore((msg.get("content") or "").strip()),
                     "tools": used, "usage": _sum_usage(),
                     "model": MODELS.get(model_key, MODELS[DEFAULT_MODEL])["label"]}
         convo.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
@@ -637,7 +704,7 @@ def run(role, uid, name, messages, model_key=DEFAULT_MODEL):
                 args = json.loads(c["function"].get("arguments") or "{}")
             except Exception:
                 args = {}
-            res = _run_tool(role, uid, name, fn, args)
+            res = aliases.tool(role, uid, name, fn, args)
             used.append(fn)
             convo.append({
                 "role": "tool",
@@ -667,14 +734,14 @@ def run_stream(role, uid, name, messages, model_key=DEFAULT_MODEL):
 
     tools = TOOLS_TEACHER if role == "teacher" else TOOLS_STUDENT
     sys_prompt = (SYS_TEACHER if role == "teacher" else SYS_STUDENT)
-    if role == "student":
-        sys_prompt += f"\n当前学生：{name}。"
-    convo = [{"role": "system", "content": sys_prompt}] + _norm(messages)
+    aliases = _Aliases(role,uid)
+    sys_prompt += "\n学生以学员代号标识，查询与回复时请原样保留代号。"
+    convo = [{"role": "system", "content": sys_prompt}] + aliases.hide(_norm(messages))
 
     used = []
     for _ in range(MAX_ROUNDS):
         calls = {}
-        for delta in _stream_chat(convo, tools, key):
+        for delta in aliases.stream(_stream_chat(convo, tools, key)):
             if delta.get("content"):
                 yield {"type": "delta", "text": delta["content"]}
             for tc in delta.get("tool_calls") or []:
@@ -699,7 +766,7 @@ def run_stream(role, uid, name, messages, model_key=DEFAULT_MODEL):
                 args = json.loads(c["function"]["arguments"] or "{}")
             except Exception:
                 args = {}
-            res = _run_tool(role, uid, name, fn, args)
+            res = aliases.tool(role, uid, name, fn, args)
             used.append(fn)
             yield {"type": "tool", "name": fn}
             convo.append({

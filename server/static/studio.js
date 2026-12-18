@@ -1,0 +1,391 @@
+/* 讲评工作台。使用主页面的登录态与 API，不缓存学生信息到浏览器。 */
+const views = [['studio','讲评台'],['all','提交'],['todo','待处理'],['students','学生'],['quality','批改质量'],['week','教学周报']];
+const levels=['基础','巩固','挑战','第三天复测','第七天复测'];
+const stages=['当堂练习','第一次复测','第二次复测'];
+const postJSON=(path,data)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+const rate=n=>n==null?'—':n+'%';
+const value=n=>n==null?'—':n;
+const studioPath=()=>'/api/studio/'+(S.tid||0);
+function scoreText(s){
+  const b=s.bounds;
+  return s.status==='check' ? (b?.pending?b.low+'–'+b.high:'待核定') : s.score;
+}
+function teacherNav(){
+  const subs=S.state.subs||[], n=subs.filter(s=>['check','error','blur'].includes(s.status)).length;
+  return `<nav class="deskNav" aria-label="教师工作区">${views.map(([key,title])=>`<button class="${S.tab===key?'selected':''}" onclick="setTab('${key}')">${title}${key==='todo'&&n?' '+n:''}</button>`).join('')}</nav>`;
+}
+function lessonPanel(){
+  if (!S.desk) {
+    if (!S.deskError) setTimeout(loadDesk,0);
+    return `<div class="card empty">${S.deskError?'读取失败 <button class="btn" onclick="loadDesk()">重试</button>':'正在整理教学记录…'}</div>`;
+  }
+  const d=S.desk;
+  if(S.tab==='week') return weekView(d.week);
+  if(S.tab==='quality') return qualityView(d.quality);
+  const p=d.points[0], q=d.quality, todo=d.queue.length;
+  return `<div class="deskGrid">
+    <section class="feature">
+      <div class="field-label"><i></i> ${p?.wrong?'建议优先讲评':'今日讲评'}</div>
+      <h2>${p?.wrong?esc(p.point):p?'本次定稿题目全部答对':'从一份作业开始'}</h2>
+      <p>${p?.wrong?`${p.affected} 人在此出错，主要错因是${esc(p.cause)}。<br>用一次分层练习，看看哪些同学还需要帮助。`:p?'可以选择考点，布置一道拓展练习。':'老师可直接拍摄纸质作业，批量匹配学生。<br>作业定稿后，这里会推荐需要讲解的考点。'}</p>
+      <div class="row"><button class="btn" onclick="${p?'compose(0)':S.tid?'openBatch()':'openTaskModal()'}">${p?'生成讲评课':S.tid?'开始收卷':'新建作业'} ${icon('arrow')}</button>
+      ${p?'<button class="glass" onclick="openPrint()">讲评提纲</button>':''}</div>
+      <div class="orbit" style="--sweep:${(p?.rate||0)*3.6}deg">${p?`<b>${p.rate}%</b><small>考点错误率</small>`:icon('seed')}</div>
+    </section>
+    <section class="card deskSide">
+      <div class="row"><h3>批改进度</h3><div class="spacer"></div><button class="subtle" onclick="refreshState()">刷新</button></div>
+      <button onclick="setTab('all')"><span>已定稿人数</span><b>${d.people.length} / ${S.state.students.length}</b></button>
+      <button onclick="setTab('todo')"><span>待核定题目</span><b class="amber">${q.pending} 题 ›</b></button>
+      <button onclick="setTab('quality')"><span>${todo?'处理中 · 含排队':'抽检一致率'}</span><b>${todo?todo+' 份':rate(q.agreement)} ›</b></button>
+    </section></div>
+    ${d.lessons.length?`<section class="card lessons"><div class="row"><h3>讲评与复测</h3><span class="muted">可直接登记纸笔结果</span></div>
+    ${d.lessons.map(l=>`<button class="lessonRow" onclick="openLesson(${l.id})"><span><b>${esc(l.point)}</b><small>${esc(l.published)}</small></span><progress value="${l.done}" max="${l.n}"></progress><span>当堂 ${l.done}/${l.n}　›</span></button>`).join('')}</section>`:''}
+    ${heatView(d)}`;
+}
+async function loadDesk(){
+  const session=S,tid=S.tid,version=S.deskVersion||0;
+  if(!session.role||session.role!=='teacher'||session.loadingDesk===version)return;
+  session.loadingDesk=version;
+  try{
+    const d=await api(studioPath());
+    if(S!==session||tid!==S.tid||version!==(S.deskVersion||0)) return;
+    S.desk=d;S.deskError=false;
+  }catch(e){session.deskError=true;toast(e.message)}
+  finally{if(session.loadingDesk===version) session.loadingDesk=null}
+  if(S===session&&['studio','quality','week'].includes(S.tab))render();
+}
+function clearDesk(){
+  S.desk=null;S.deskError=false;S.deskVersion=(S.deskVersion||0)+1;
+}
+function heatView(d){
+  return `<section class="card heat"><div class="row"><h3>知识点热力图</h3><div class="spacer"></div>
+    <div class="legend"><span>全对</span><span>部分答对</span><span>全错</span><span>无记录</span></div></div>
+    <p class="muted">每人最近一次有效提交，待核定及复核中暂不统计 · 格内为答对数 / 总题数。点考点备课，点格子查看原卷。</p>
+    ${d.points.length?`<div class="heatScroll" tabindex="0"><table><thead><tr><th>学生</th>
+      ${d.points.map((p,i)=>`<th><button onclick="compose(${i})">${esc(p.point)} <small>${p.affected} 人错 ↗</small></button></th>`).join('')}</tr></thead>
+      <tbody>${d.people.map(s=>`<tr><th>${esc(s.name)}<small>${esc(s.no)}</small></th>
+        ${d.points.map(p=>{
+          const c=s.cells[p.point];
+          return c?`<td><button class="heat-${!c.wrong?'all':c.wrong===c.total?'miss':'half'}" onclick="openSub(${c.sid})" title="${esc(p.point)} · ${c.wrong?'错题 '+esc(c.numbers.join('、')):'全对'}">${c.total-c.wrong}/${c.total}</button></td>`:'<td>—</td>';
+        }).join('')}</tr>`).join('')}</tbody></table></div>`:'<div class="empty">暂无已定稿的考点数据</div>'}</section>`;
+}
+function kpis(rows){
+  return `<div class="kpis">${rows.map(([title,n,unit])=>`<div><span>${title}</span><b>${value(n)}</b><small>${unit||''}</small></div>`).join('')}</div>`;
+}
+function qualityView(q){
+  const tr=q.trial||{};
+  return `<section class="card report"><div class="row"><h3>本次批改质量</h3><div class="spacer"></div><button class="btn sm" onclick="loadDesk()">刷新</button>
+    <button class="btn red" onclick="blindSample()" ${!S.tid?'disabled':''}>随机盲评</button></div>
+    ${kpis([['已判题次',q.total,'含重复提交，不含复核中'],['教师核定',q.fixed,'改判 '+q.changed+' 题'],['核定题改判率',rate(q.changed_rate),'仅已核定的题目'],['判读分歧',q.disagree,'含题号差异']])}
+    <p>待核定 ${q.pending} 题　·　复核异常 ${q.failures} 份　·　单次判读 ${q.single} 份</p>
+    ${q.reasons.map(([reason,count])=>`<div class="band"><span>${esc(reason)}</span><progress value="${count}" max="${q.pending}"></progress><b>${count} 题</b></div>`).join('')}
+    <h3>独立抽检</h3><p class="muted">先看原卷，独立判定，再与历史判读对比。每题只计一次，旧记录缺少初判时不参与。抽检不直接改分。</p>
+    ${kpis([['有效样本',q.evaluated,'题'],['初判一致率',rate(q.first),'与教师盲评对比'],['末次判读一致率',rate(q.agreement),'不含教师改判'],['自动定稿一致率',rate(q.auto_rate),q.auto_n+' 题']])}
+    <p>初次出分耗时（含排队）　中位数 ${value(q.median)} 秒　P95 ${value(q.p95)} 秒　共 ${q.measured} 份</p>
+    <button class="btn line" onclick="saveReport()">导出评测记录</button>
+    </section><section class="card report"><h3>课堂试用记录</h3>
+    <p class="muted">请按相同工作量实测，辅助批改含收卷、核定与整理耗时。金额按服务账单填写。</p>
+    <form oninput="this.dataset.edited=1" id="trialForm" onsubmit="saveTrial(event)"><div class="three">
+    ${[['manual','传统批改 / 分钟'],['assisted','辅助批改 / 分钟'],['cost','本次费用 / 元']].map(([key,label])=>`<label class="f"><span>${label}</span><input name="${key}" type="number" min="0" step="0.01" max="100000" value="${tr[key]??''}" required></label>`).join('')}</div>
+    <label class="f"><span>测试条件与局限</span><input type="text" maxlength="300" name="note" value="${esc(tr.note)}" placeholder="填写份数、题型、异常情况等"></label>
+    <button class="btn red" ${!S.tid?'disabled':''}>保存实测</button>　${tr.manual?`节省时间 ${Math.round((1-tr.assisted/tr.manual)*1000)/10}%`:''}</form></section>`;
+}
+async function saveTrial(e){
+  e.preventDefault();
+  const data=Object.fromEntries(new FormData(e.target));
+  for(const k of ['manual','assisted','cost'])data[k]=Number(data[k]);
+  try{await postJSON(studioPath()+'/trial',data);toast('已保存');loadDesk()}catch(err){toast(err.message)}
+}
+function saveReport(){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({task:S.state.task?.title,at:new Date().toISOString(),quality:S.desk.quality,week:S.desk.week},null,2)],{type:'application/json'}));
+  a.download='知芽-评测与周报.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+function weekView(w){
+  return `<section class="card report" id="weekSheet"><div class="row"><h3>知芽 · 教学周报</h3><div class="spacer"></div>
+    <button class="btn sm" onclick="loadDesk()">更新</button><button class="btn red" onclick="window.print()">打印 / 存 PDF</button></div>
+    <p>${w.start} 至 ${w.end}　·　全班近七天已定稿作业，每人每项取最近一次有效提交</p>
+    ${kpis([['参与人数',w.people,'人'],['作业',w.tasks,'项'],['定稿',w.subs,'份'],['平均分',w.average,'百分制']])}
+    <h3>本周教学观察</h3><p>${w.subjects.map(([k,n])=>esc(k)+' '+n+' 份').join('　')||'暂无定稿数据'}</p>
+    <p>教师核定 ${w.reviewed} 题次，收到练习和复测 ${w.attempts} 份，其中答对 ${w.hits} 份。</p>
+    <h3>易错考点</h3>${w.weak.map(([p,n])=>`<div class="band"><span>${esc(p)}</span><progress max="${w.weak[0][1]}" value="${n}"></progress><b>${n} 次</b></div>`).join('')||'<p>暂无错题记录</p>'}
+    <div class="advice"><b>下一步教学建议</b><p>${w.weak.length?'优先回讲「'+esc(w.weak[0][0])+'」，从典型错因切入。安排当堂练习，再对照第 3 天和第 7 天的复测结果，跟进仍有困难的学生。':'可安排一次小测，收集下一轮教学反馈。'}</p></div></section>`;
+}
+function panel(title,body,kind='desk'){
+  $('modal').dataset.kind=kind;
+  $('modal').innerHTML=`<div class="modal-h"><h3>${esc(title)}</h3><div class="spacer"></div><button class="btn sm" onclick="closeModal()">关闭</button></div>`+body;
+  $('mask').classList.add('on');$('mask').scrollTop=0;
+}
+async function blindSample(){
+  try{
+    const {sample:r}=await api(studioPath()+'/sample');
+    if(!r)return toast('没有可抽检的新题目');
+    panel('独立盲评',`<div class="advice">第 ${esc(r.no)} 题 · ${esc(r.point)}<p>识别作答　${esc(r.answer)}</p></div>
+      ${r.photo?`<img class="auditPic clickable" alt="原卷" src="/uploads/${encodeURIComponent(r.photo)}" onclick="viewPhoto(this.src)">`:'<p>文字作业，请对照原题独立判断。</p>'}
+      <div class="row"><button class="btn red" onclick="labelSample(${r.id},true)">判对</button>
+      <button class="btn" onclick="labelSample(${r.id},false)">判错</button><button class="btn" onclick="blindSample()">无法判定，换题</button></div>`);
+  }catch(e){toast(e.message)}
+}
+async function labelSample(id,correct){
+  try{
+    const j=await postJSON(studioPath()+'/sample',{id,correct});
+    panel('抽检已记录',`<p>${j.match?'与末次判读一致':'与末次判读不一致，建议查看原卷并核定'}。原作业分数未改变。</p>
+      <div class="row"><button class="btn red" onclick="blindSample()">继续抽检</button><button class="btn" onclick="openSub(${j.sid})">查看作业</button></div>`);
+    loadDesk();
+  }catch(e){toast(e.message)}
+}
+
+// 教师批量收卷。文件名匹配仅作建议，提交前由教师确认。原图留在本地。
+let batch=[],sending=false;
+function releaseBatch(){
+  for(const r of batch) URL.revokeObjectURL(r.url);
+  batch=[];
+}
+function openBatch(){
+  if(!S.state.students.length)return openAccountModal();
+  releaseBatch();
+  panel('批量收卷 · '+S.state.task.title,`<div class="drop">
+    <div>${icon('camera')}</div><b>每张照片对应一位学生的一页作业</b>
+    <p>可多次拍摄，也可一次选择多张。按文件名中的完整学号或姓名预匹配。</p>
+    <div class="row center"><button class="btn red" onclick="$('bFiles').click()">选择照片</button>
+    <button class="btn" onclick="$('bCamera').click()">拍一张</button></div>
+    <input hidden type="file" multiple accept="image/*" id="bFiles" onchange="appendSheets(this)">
+    <input hidden type="file" accept="image/*" capture="environment" id="bCamera" onchange="appendSheets(this)"></div>
+    <div class="row batchBar">遮盖卷首 <select aria-label="遮盖卷首" id="maskTop" onchange="paintBatch()">
+    <option value="0">不遮盖</option><option value="6">顶部 6%</option><option value="10">顶部 10%</option><option value="15">顶部 15%</option><option value="20">顶部 20%</option></select>
+    <span class="muted">照片将交给外部服务批改。灰色区域的原图内容不会上传，请遮住身份信息，保留题目。</span></div>
+    <div id="batchList"></div><div class="batchFoot"><label><input type="checkbox" id="confirmBatch"> 已核对学生与遮盖范围</label>
+    <button class="btn red" id="sendBatch" onclick="sendSheets()">开始批改</button></div>`,'batch');
+}
+function appendSheets(input){
+  if(sending)return;
+  for(const file of input.files){
+    if(batch.length>=60){toast('每批最多 60 张');break}
+    const key=file.name.replace(/\.[^.]+$/,'').trim();
+    const hits=S.state.students.filter(s=>[s.username,s.name].includes(key));
+    batch.push({file,url:URL.createObjectURL(file),uid:hits.length===1?hits[0].uid:0,status:''});
+  }
+  input.value='';paintBatch();
+}
+function paintBatch(){
+  if(!$('batchList'))return;
+  $('confirmBatch').checked=false;
+  $('batchList').innerHTML=batch.map((r,i)=>`<div class="sheet">
+    <button class="sheetThumb" onclick="viewPhoto(batch[${i}].url)" aria-label="核对本地原图"><img alt="" src="${r.url}"><i style="height:${Number($('maskTop').value)}%"></i></button>
+    <div><b>${esc(r.file.name)}</b><small id="bs${i}">${esc(r.status)}</small>
+    <select aria-label="选择学生" ${r.sid?'disabled':''} onchange="batch[${i}].uid=+this.value;$('confirmBatch').checked=false"><option value="0">选择学生</option>
+    ${S.state.students.map(s=>`<option value="${s.uid}" ${r.uid===s.uid?'selected':''}>${esc(s.username)} · ${esc(s.name)}</option>`).join('')}</select></div>
+    ${r.sid?'✓':`<button class="btn sm" onclick="URL.revokeObjectURL(batch[${i}].url);batch.splice(${i},1);paintBatch()">移除</button>`}</div>`).join('');
+  $('sendBatch').textContent='开始批改 · '+batch.filter(r=>!r.sid).length+' 张';
+}
+async function preparePhoto(file,top=0){
+  const image=new Image(), url=URL.createObjectURL(file);
+  try{
+    image.src=url;await image.decode();
+    const scale=Math.min(1,1900/Math.max(image.width,image.height));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);
+    const ctx=canvas.getContext('2d');
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    ctx.fillStyle='#b5c2bd';ctx.fillRect(0,0,canvas.width,Math.ceil(canvas.height*top/100));
+    return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('图片处理失败')),'image/jpeg',.88));
+  }finally{URL.revokeObjectURL(url)}
+}
+async function sendSheets(){
+  if(sending||!batch.length)return;
+  if(batch.some(r=>!r.uid))return toast('请为每张照片选择学生');
+  if(new Set(batch.map(r=>r.uid)).size!==batch.length)return toast('本批中有重复学生，请分批提交不同版本');
+  if(!$('confirmBatch').checked)return toast('请先核对学生与遮盖范围');
+  const top=Number($('maskTop').value),tid=S.tid;
+  sending=true;
+  $('modal').querySelectorAll('input,button,select').forEach(b=>b.disabled=true);
+  for(const [i,r] of batch.entries()){
+    if(r.sid)continue;
+    $('bs'+i).textContent='本地检查中…';
+    try{
+      const q=await checkPhoto(r.file);
+      if(!Number.isFinite(q.score)||q.score<60)throw new Error(q.issues.join('、')||'照片不清晰，请重拍');
+      const fd=new FormData();
+      fd.append('photo',await preparePhoto(r.file,top),'sheet.jpg');
+      fd.append('quality',q.score);fd.append('task_id',tid);fd.append('student_id',r.uid);
+      const j=await api('/api/submit',{method:'POST',body:fd});
+      r.sid=j.sid;r.status='已收卷 · 前方 '+j.ahead+' 份';
+    }catch(e){r.status=e.message||'上传失败'}
+    $('bs'+i).textContent=r.status;
+  }
+  sending=false;
+  const n=batch.filter(r=>r.sid).length;
+  $('modal').querySelectorAll('input,button,select').forEach(b=>b.disabled=false);
+  if(n===batch.length){closeModal();S.tab='all'}else paintBatch();
+  toast('已收卷 '+n+' 份，未提交的照片可单独重试');await refreshState(tid);
+}
+
+function compose(idx){
+  const d=S.desk,p=d.points[idx],tid=S.tid;
+  const tiers=[0,0,0];
+  for(const s of d.people){
+    const c=s.cells[p.point];if(c)tiers[!c.wrong?2:c.wrong*2>=c.total?0:1]++;
+  }
+  panel('备课 · '+p.point,`<div class="composeInfo"><b>${p.affected} 人出错 · ${esc(p.cause)}</b>
+    <p>错一半及以上分到基础，少于一半分到巩固，全对分到挑战。未涉及此考点的学生不分配。</p>
+    <button id="suggest" class="btn red">生成分层练习</button></div>
+    <form id="draft"><label class="f"><span>讲评思路 · 确认无个人信息后再发布</span>
+    <textarea name="guide" maxlength="500" required>先请同学说出「${esc(p.point)}」的关键条件，再示范如何避免${esc(p.cause==='暂无'?'常见错误':p.cause)}。</textarea></label>
+    ${levels.map((name,i)=>`<div class="draftCard"><b>${name} ${i<3?'· '+tiers[i]+' 人':'· 同组复测'}</b>
+      <input type="text" name="q${i}" maxlength="300" aria-label="${name}题干" required placeholder="可手写，或点击上方生成">
+      <input type="text" name="a${i}" maxlength="100" aria-label="${name}答案" required placeholder="唯一短答案"></div>`).join('')}
+    <p class="muted">请检查题目、答案与分层。发布后学生可以在电脑端作答，老师也可以打印并登记结果。</p>
+    <button class="btn red block">确认并发布讲评课</button></form>`,'compose');
+  const f=$('draft'),gen=$('suggest');
+  gen.onclick=async()=>{
+    if(Array.from(f.elements).some(i=>/^[qa]\d$/.test(i.name)&&i.value)&&!confirm('用新题替换当前草稿？'))return;
+    gen.disabled=true;gen.textContent='正在准备五道题…';
+    try{
+      const j=await postJSON('/api/studio/'+tid+'/lesson',{point:p.point,draft:true});
+      if(!f.isConnected)return;
+      f.elements.guide.value=j.guide;
+      j.cards.forEach((card,i)=>{f.elements['q'+i].value=card.q;f.elements['a'+i].value=card.a});
+    }catch(e){toast(e.message)}
+    finally{gen.disabled=false;gen.textContent='重新生成'}
+  };
+  f.onsubmit=async e=>{
+    e.preventDefault();if(gen.disabled||f.busy)return;
+    const vals=Object.fromEntries(new FormData(f));f.busy=true;
+    try{
+      const data=await postJSON('/api/studio/'+tid+'/lesson',{point:p.point,guide:vals.guide,cards:levels.map((_,i)=>({q:vals['q'+i],a:vals['a'+i]}))});
+      clearDesk();render();if(f.isConnected)openLesson(data.id);
+    }catch(err){toast(err.message)}finally{f.busy=false}
+  };
+}
+function followUp(l,due){
+  const retry=l.people.filter(s=>s.history.length&&!s.history.at(-1).correct);
+  const recovered=l.people.filter(s=>s.original<s.total && s.history.at(-1)?.correct);
+  const line=(label,list)=>`<p><b>${label} · ${list.length} 人</b>　${list.map(s=>esc(s.name)+' ('+esc(s.no)+')').join('、')||'暂无'}</p>`;
+  return `<details class="advice"><summary>课后跟进　需辅导 ${retry.length} 人 · 到期未交 ${due.length} 人</summary>
+    ${line('最近一次仍答错',retry)}${line('原来出错，最近答对',recovered)}${line('到期未交',due)}</details>`;
+}
+async function reviewPractice(id,correct){
+  if(!confirm('确认改为“'+(correct?'答对':'答错')+'”？将保留本次改判记录。'))return;
+  const lid=lesson.id;
+  try{
+    await postJSON('/api/lesson/'+lid+'/review',{id,correct});
+    await openLesson(lid);loadDesk();
+  }catch(e){toast(e.message)}
+}
+function matched(l,step){
+  const group=l.people.filter(s=>s.history.length>step);
+  const missed=group.filter(s=>s.original<s.total);
+  return {n:group.length,affected:missed.length,corrected:missed.filter(s=>s.history[step].correct).length,
+    hits:group.filter(s=>s.history[step].correct).length};
+}
+let lesson=null;
+async function openLesson(id){
+  const session=S;
+  try{
+    const l=await api('/api/lesson/'+id);
+    if(session!==S)return;
+    lesson=l;
+    const today=l.today;
+    const due=l.people.filter(p=>p.step<3&&p.due<=today);
+    panel(l.point+' · 讲评课',`<div class="row">
+      <button class="btn red" onclick="project(0)">匿名投屏</button>
+      <button class="btn" onclick="printLesson()">打印练习</button>
+      <button class="btn" onclick="openLesson(${id})">刷新结果</button></div>
+      <p>${esc(l.guide)}</p>
+      <details><summary>查看分层与复测题目</summary>${l.cards.map((c,i)=>`<div class="advice"><b>${levels[i]}</b>　${esc(c.q)}<p>参考答案　${esc(c.a)}</p></div>`).join('')}</details>
+      <div class="rounds">${stages.map((name,i)=>{
+        const r=matched(l,i);
+        return `<div><small>${name} · 答对 / 已交</small><b>${r.hits} / ${r.n}</b>原错学生答对 ${r.corrected}/${r.affected}</div>`;
+      }).join('')}</div>
+      <p class="muted">原错学生指发布时该考点有错题、且本轮已作答的人。各轮题目不同，数据用于跟进。</p>
+      ${followUp(l,due)}
+      <details class="practiceReview"><summary>核对每人作答与改判</summary>
+        ${l.people.map(s=>s.history.map(h=>`<div class="lessonRow"><span>${esc(s.name)} · ${esc(s.no)}<small>${stages[h.step]} · ${h.via} ${h.reviewed?'· 已改判':''}</small></span>
+          <span>${h.via==='纸笔'?'请核对纸质原卷':esc(h.response)}<small>参考　${esc(l.cards[h.level].a)}</small></span>
+          <button class="btn sm" onclick="reviewPractice(${h.id},${!h.correct})">${h.correct?'对 → 改错':'错 → 改对'}</button></div>`).join('')).join('')||'<p>尚未收到作答</p>'}
+      </details>
+      <form id="paperForm"><div class="row"><h3>纸笔登记 · 今日可录 ${due.length} 人</h3><div class="spacer"></div>
+        ${due.length?'<button class="btn red">保存登记</button>':''}</div>
+      ${l.people.map(s=>`<div class="lessonRow"><span><b>${esc(s.name)} · ${esc(s.no)}</b>
+        <small>${levels[s.level]} · 原答对 ${s.original}/${s.total}</small></span>
+        <span>${s.history.map(h=>`<span class="tag ${h.correct?'green':'warn'}" title="${h.at} ${h.via}">${h.correct?'对':'错'}</span>`).join(' ')}</span>
+        ${due.includes(s)?`<label>${s.step?stages[s.step]:levels[s.level]} <select name="u${s.uid}"><option value="">未录</option><option value="1">答对</option><option value="0">答错</option></select></label>`:`<span>${s.step===3?(s.history[2].correct?'复测通过':'建议再练'):s.due+' 复测'}</span>`}</div>`).join('')}</form>`,'lesson');
+    $('paperForm').onsubmit=async e=>{
+      e.preventDefault();const form=new FormData(e.target);
+      const rows=due.filter(s=>form.get('u'+s.uid)).map(s=>({uid:s.uid,step:s.step,correct:form.get('u'+s.uid)==='1'}));
+      if(!rows.length)return toast('请至少登记一位学生');
+      try{await postJSON('/api/lesson/'+id+'/paper',{rows});openLesson(id);loadDesk()}catch(err){toast(err.message)}
+    };
+  }catch(e){toast(e.message)}
+}
+function printLesson(){
+  const box=document.createElement('div');box.id='lessonPrint';
+  box.innerHTML=lesson.cards.map((c,i)=>`<section><h2>知芽 · ${esc(lesson.point)}　${levels[i]}</h2>
+    <p>姓名 __________　日期 __________</p><p>${esc(c.q)}</p><div>作答</div></section>`).join('');
+  document.body.appendChild(box);window.print();box.remove();
+}
+function growthChart(l){
+  const missed=l.people.filter(s=>s.original<s.total);
+  const total=missed.length;
+  return `<h2>${esc(l.point)}</h2>
+    <div class="growthChart">${stages.map((label,i)=>{
+      const r=matched(l,i);
+      const late=total-r.affected,wrong=r.affected-r.corrected;
+      return `<div><span>${label}</span><div class="track" aria-hidden="true"><i style="width:${pctWidth(r.corrected,total)}%"></i><i style="width:${pctWidth(wrong,total)}%"></i></div>
+        <strong>${r.corrected} 人答对<small>${wrong} 人答错 · ${late} 人未交</small></strong></div>`;
+    }).join('')}</div>
+    <p class="cohort">跟踪原来在此考点出错的同一批 ${total} 人。各轮题目不同，未交包含未到复测时间的同学。</p>
+    <button class="glass" onclick="refreshProject()">更新投屏数据</button>`;
+}
+function pctWidth(n,total){return total?n*100/total:0}
+function project(index,reveal=false){
+  const l=lesson,c=index<=3?l.cards[index-1]:null;
+  const body=index===0?`<h1>${esc(l.point)}</h1><p>${esc(l.guide)}</p>`:c?
+    `<h2>${esc(c.q)}</h2>${reveal?`<p>参考答案　${esc(c.a)}</p>`:'<button class="glass" onclick="project('+index+',true)">揭晓答案</button>'}`:
+    growthChart(l);
+  const stage=$('projector')||document.createElement('div');stage.id='projector';
+  stage.innerHTML=`<div class="row">${icon('seed')} 知芽　·　匿名讲评<div class="spacer"></div><button class="glass" onclick="endProject()">退出投屏</button></div>
+    <section><small>0${index+1}　/　05　　 ${['讲评要点',...levels.slice(0,3),'同组纠错追踪'][index]}</small>${body}</section>
+    <div class="row"><button class="glass" onclick="project(${index-1})" ${!index?'disabled':''}>上一页</button>
+      <div class="spacer"></div><button class="btn" onclick="project(${index+1})" ${index===4?'disabled':''}>下一页 ${icon('arrow')}</button></div>`;
+  if(!stage.isConnected)document.body.appendChild(stage);
+}
+document.addEventListener('keydown',e=>{
+  if(!$('projector')||!['ArrowLeft','ArrowRight'].includes(e.key))return;
+  e.preventDefault();
+  const buttons=$('projector').lastElementChild.querySelectorAll('button');
+  buttons[e.key==='ArrowLeft'?0:1].click();
+});
+function endProject(){$('projector')?.remove()}
+async function refreshProject(){
+  try{const l=await api('/api/lesson/'+lesson.id);if($('projector')){lesson=l;project(4)}}catch(e){toast(e.message)}
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')endProject()});
+
+async function loadGrowth(){
+  const session=S;
+  try{
+    const j=await api('/api/growth');
+    if(session===S){S.growth=j.tasks;if(S.stab==='growth')render()}
+  }catch(e){toast(e.message)}
+}
+function growthView(){
+  const rows=S.growth||[];
+  return `<div class="wrap slim">${studentTabs()}<div class="card hero"><div class="eyebrow">${icon('seed')} 新芽成长计划</div>
+    <h3>今天有 ${rows.filter(x=>x.q).length} 道练习</h3><p>当堂练习 · 3 天后复测 · 再隔 4 天回顾。也可以在纸上完成，由老师登记。</p>
+    <button class="btn sm" onclick="loadGrowth()">刷新任务</button></div>
+    ${rows.map(r=>`<div class="card"><div class="row"><h3>${esc(r.point)}</h3><span class="tag green">${r.step===3?(r.history[2].correct?'复测通过':'再练一次更稳'):stages[r.step]}</span></div>
+      <p class="muted">${esc(r.title)} · ${levels[r.level]}</p><p>${esc(r.guide)}</p>
+      <div class="rounds">${stages.map((name,i)=>`<div>${name}<b>${r.history[i]?(r.history[i].correct?'✓':'待巩固'):'—'}</b></div>`).join('')}</div>
+      ${r.q?`<p><b>${esc(r.q)}</b></p><form class="row" onsubmit="answerGrowth(event,${r.lesson},${r.step})">
+      <input type="text" required maxlength="100" name="answer" placeholder="填写简短答案" aria-label="复测答案"><button class="btn red">提交本轮答案</button></form>`:r.step<3?`<p>下次复测　${r.due}</p>`:''}</div>`).join('')||`<div class="card empty">${S.growth?'还没有老师发布的练习':'读取中…'}</div>`}</div>`;
+}
+async function answerGrowth(e,id,step){
+  e.preventDefault();const f=e.target;
+  try{
+    const j=await postJSON('/api/growth/'+id,{step,answer:f.elements.answer.value});
+    if(!f.isConnected)return;
+    panel(j.correct?'本轮答对了':'请对照答案再想一想',`<p>参考答案　${esc(j.answer)}</p><p>短答案按文字或数学等价判定。如有疑问，请老师核对。</p>`);
+    loadGrowth();
+  }catch(err){toast(err.message)}
+}

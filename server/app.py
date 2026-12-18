@@ -6,6 +6,8 @@
 数据存在 server/data/app.db，账号由老师在页面上创建，全班共用。
 """
 import html
+from contextlib import closing
+from .equivalence import guard
 import json
 import threading
 import time
@@ -17,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import agent, config, db, grader
+from . import agent, config, db, grader, studio
 
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
@@ -30,6 +32,9 @@ async def no_store(request: Request, call_next):
     """页面和接口都不让浏览器缓存：公用设备上退出了就是退出了，
     返回键、后退缓存都不会再带出上一个人的界面。"""
     resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "same-origin"
+    resp.headers["X-Frame-Options"] = "SAMEORIGIN"
     p = request.url.path
     if p in ("/", "/agent") or p.startswith(("/api/", "/uploads/")):
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
@@ -40,7 +45,7 @@ db.init()
 
 QUALITY_THRESHOLD = 60      # 低于这个分数不收，转老师
 CONF_THRESHOLD = db.REVIEW_CONF   # 定稿置信度低于 60% 的题退回老师核对
-BLUR_CONF = 0.3             # 低于这个的当作“看不清”，直接不计分
+BLUR_CONF = 0.3             # 看不清的题保留，等待老师核定
 
 # 池子里每个模型的中文名，老师端下拉显示用
 MODEL_LABELS = {v["name"]: v["label"] for v in agent.MODELS.values()}
@@ -95,7 +100,7 @@ def health():
 
 @app.get("/api/ai-stats")
 def ai_stats(request: Request):
-    """老师看板 / 参赛材料用：AI 初判准确率的真实口径（被老师改判的比例）。"""
+    """老师看板 / 参赛材料用：核定题中曾改判的比例，不代表全体准确率。"""
     if not need(request, "teacher"):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     return {"ok": True, **db.ai_stats()}
@@ -243,7 +248,7 @@ def state(request: Request, task_id: int = 0):
             "ok": True, "role": "student", "name": u["name"], "username": u["username"],
             "task": {k: task[k] for k in ("id", "code", "title", "subject", "deadline")} if task else None,
             "tasks": [{k: t[k] for k in ("id", "code", "title", "subject", "deadline")} for t in tasks],
-            "subs": [{k: s[k] for k in ("id", "at", "status", "score", "note", "photo", "attempt", "verify")} for s in subs],
+            "subs": [{k: s[k] for k in ("id", "at", "status", "score", "note", "photo", "attempt", "verify", "bounds")} for s in subs],
         }
 
     tasks = []
@@ -257,8 +262,8 @@ def state(request: Request, task_id: int = 0):
         "task": {k: v for k, v in task.items() if k != "handout_html"} if task else None,
         "tasks": [{k: t[k] for k in ("id", "code", "title", "subject", "deadline")} for t in tasks],
         "subs": [{k: s[k] for k in ("id", "no", "name", "status", "score", "quality", "at",
-                                    "note", "photo", "attempt", "verify")} for s in subs],
-        "students": [{"username": s["username"], "name": s["name"]} for s in db.students()],
+                                    "note", "photo", "attempt", "verify", "bounds")} for s in subs],
+        "students": [{"uid": s["id"], "username": s["username"], "name": s["name"]} for s in db.students()],
         "models": [{"id": m, "label": MODEL_LABELS.get(m, m)} for m in (config.MODEL_POOL or [])],
         "grade_model": config.MODEL_POOL[0] if config.MODEL_POOL else "",
     }
@@ -324,7 +329,7 @@ async def add_students(request: Request, payload: dict):
             failed.append(line)
             continue
         no, nm = parts[0], parts[1]
-        ok, _ = db.add_user("student", no, nm, pwd)
+        ok, _ = await run_in_threadpool(db.add_user, "student", no, nm, pwd)
         if ok:
             made += 1
         else:
@@ -352,128 +357,154 @@ async def change_password(request: Request, payload: dict):
     new = payload.get("new") or ""
     if len(new.strip()) < 6:
         return JSONResponse({"ok": False, "error": "新密码至少 6 位"}, status_code=400)
-    if not db.change_pwd(u["id"], old, new.strip()):
+    if not db.change_pwd(u["id"], old, new.strip(), request.cookies.get("sid")):
         return JSONResponse({"ok": False, "error": "原密码不对"}, status_code=400)
     return {"ok": True}
 
 
-def _verdict(kept, blur_n=0):
-    """按逐题结果算状态、分数、给老师看的备注。"""
-    total = len(kept)
-    right = sum(1 for i in kept if i["correct"])
-    score = round(right / total * 100) if total else 0
-    # 退回老师的只有一种情况：定稿置信度不到 60%
-    low = [i["no"] for i in kept if i.get("need_review") or i["confidence"] < CONF_THRESHOLD]
-    # 两模型判读不同、但已按高置信度定稿的题：只提示，不退
-    split = [i["no"] for i in kept if i.get("disagree") and i["no"] not in low]
-    status = "check" if low else "ok"
-    parts = []
-    if low:
-        parts.append(f"第 {'、'.join(low)} 题把握不足六成，请老师核定")
-    if split:
-        parts.append(f"另有 {len(split)} 题复核时有分歧，已采用更有把握的结果")
-    if blur_n:
-        parts.append(f"另有 {blur_n} 处内容看不清，未计分")
-    return status, score, "；".join(parts)
+def _verdict(items):
+    pending = [i for i in items if i.get("need_review") or i["confidence"] < CONF_THRESHOLD]
+    right = sum(1 for i in items if i["correct"] and i not in pending)
+    score = round(right / len(items) * 100) if items else 0
+    note = f"有 {len(pending)} 题需要核定" if pending else ""
+    return ("check" if pending else "ok"), score, note
 
 
-def _grade_job(sid: int, raw: bytes, media_type: str, text: str,
-               answer_text: str, ans_photo: bytes | None):
-    """后台批改线程：两段式。
-
-    第一段主力模型先判（7~8 秒），结果立刻落库，学生不用等；
-    第二段校验模型在后台复核，有分歧再把逐题结论写回来（verify='pending' → ''）。
-    """
-    try:
-        res, ctx = grader.grade_primary(raw or None, media_type, text, answer_text, ans_photo)
-    except grader.GraderError as e:
-        db.set_sub_result(sid, "error", 0, "批改服务暂不可用，请稍后重试或联系老师。", "")
-        return
-    except Exception as e:                                    # 兜底：别让单份作业把线程弄死
-        db.set_sub_result(sid, "error", 0, "暂时无法完成批改，请稍后重试。", "")
-        return
-
-    items = res["items"]
-    # 置信度极低（<0.3）的多半是照片边缘残缺、模型硬猜的题：不计分，只如实告诉她
-    blur = [i["no"] for i in items if i["confidence"] < BLUR_CONF]
-    kept = [i for i in items if i["confidence"] >= BLUR_CONF] or items
-    kept_nos = {str(i["no"]) for i in kept}
-    status, score, note = _verdict(kept, len(blur))
-    db.add_items(sid, kept)
-    if ctx.get("verify_model"):
-        db.set_verify(sid, "pending")
-    db.set_sub_result(sid, status, score, note, res["summary"])
-    if not ctx.get("verify_model"):
+def _grade_job(sid, raw, media_type, text, answer_text, ans_photo, subject="", submitted=None):
+    start = submitted or time.time()
+    res, ctx = grader.grade_primary(raw or None, media_type, text, answer_text, ans_photo)
+    items = [dict(item) for item in res["items"]]
+    expected = bool(ctx.get("verify_model"))
+    guard(items, subject)
+    unclear = {i["no"] for i in items if i["confidence"] < BLUR_CONF or "字迹" in i.get("reason", "")}
+    status, score, note = _verdict(items)
+    db.save_initial(sid, items, status, score, note, res["summary"], expected, round(time.time()-start, 2))
+    if not expected:
         return
     try:
         vr = grader.grade_verify(ctx)
-    except Exception as e:
-        print(f"[批改] 复核异常：{e}", flush=True)
-        vr = None
-    if not vr:
-        db.set_verify(sid, "")
-        return
-    merged = [it for it in vr["items"] if str(it["no"]) in kept_nos] or vr["items"]
-    status, score, note = _verdict(merged, len(blur))
+        if not vr:
+            db.verify_failed(sid)
+            return
+        merged = vr["items"]
+        for it in merged:
+            if it["no"] in unclear:
+                it.update(need_review=1, reason="初判字迹不清，请核对原卷")
+        guard(merged, subject)
+        db.apply_verify(sid, merged, *_verdict(merged))
+    except Exception:
+        db.verify_failed(sid)
+
+
+# 单进程、两条工作线程。队列只保存路径关联与文字，不在内存中囤积照片。
+_workers = 0
+_lock = threading.Lock()
+
+
+def _drain():
+    global _workers
     try:
-        db.apply_verify(sid, merged, status, score, note)
-    except Exception as e:
-        print(f"[批改] 复核结果写回失败：{e}", flush=True)
-        db.set_verify(sid, "")
+        while True:
+            with _lock, closing(db.conn()) as c, c:
+                job = c.execute("SELECT g.*,s.task_id,s.photo FROM grade_jobs g JOIN subs s ON s.id=g.sid "
+                                "WHERE g.state='waiting' ORDER BY g.sid LIMIT 1").fetchone()
+                if not job:
+                    _workers -= 1
+                    return
+                sid = job["sid"]
+                c.execute("UPDATE grade_jobs SET state='running',started=? WHERE sid=?", (time.time(), sid))
+            try:
+                task = db.task_by_id(job["task_id"])
+                raw = (db.UPLOADS / job["photo"]).read_bytes() if job["photo"] else b""
+                key = db.UPLOADS / (task["answer_image"] or "")
+                _grade_job(sid, raw, job["media"], job["body"], task["answer_text"],
+                           key.read_bytes() if key.is_file() else None, task["subject"], job["created"])
+            except Exception as exc:
+                print("[批改异常]", sid, type(exc).__name__, flush=True)
+                with closing(db.conn()) as c, c:
+                    sub = c.execute("SELECT status FROM subs WHERE id=?", (sid,)).fetchone()
+                    if sub and sub[0] == "grading" and job["retries"] < 1:
+                        c.execute("UPDATE grade_jobs SET state='waiting',retries=retries+1 WHERE sid=?", (sid,))
+                        continue
+                    c.execute("UPDATE subs SET status='error',note='批改失败，请重试' WHERE id=? AND status='grading'", (sid,))
+                if sub and sub[0] != 'grading':
+                    db.verify_failed(sid)
+            with closing(db.conn()) as c, c:
+                c.execute("DELETE FROM grade_jobs WHERE sid=?", (sid,))
+    except Exception:
+        with _lock:
+            _workers -= 1
+        raise
 
 
-# ---------------- 提交与批改 ----------------
+def _kick():
+    global _workers
+    with _lock, closing(db.conn()) as c:
+        n = c.execute("SELECT count(*) FROM grade_jobs WHERE state='waiting'").fetchone()[0]
+        for _ in range(min(n, 2-_workers)):
+            _workers += 1
+            threading.Thread(target=_drain, daemon=True).start()
+
+
+_kick()
+
+
 @app.post("/api/submit")
-async def submit(
-    request: Request,
-    photo: UploadFile | None = File(None),
-    text: str = Form(""),
-    quality: int = Form(100),
-    issues: str = Form(""),
-    task_id: int = Form(0),          # 学生自己选的那份作业；不传就用最新的
-):
-    u = need(request, "student")
-    if not u:
+async def submit(request: Request, photo: UploadFile | None = File(None), text: str = Form(""),
+                 quality: int = Form(100), issues: str = Form(""), task_id: int = Form(0),
+                 student_id: int = Form(0)):
+    user = need(request)
+    if not user:
         return JSONResponse({"ok": False, "error": "未登录"}, status_code=401)
+    if user["role"] == "teacher":
+        student = db.student_by_uid(student_id)
+        if not student:
+            return {"ok": False, "error": "请选择学生"}
+        user = dict(id=student_id, username=student["no"], name=student["name"])
+    elif student_id:
+        return JSONResponse({"ok": False, "error": "仅教师可代交"}, status_code=403)
     task = db.task_by_id(task_id) if task_id else db.active_task()
-    if not task:
-        return JSONResponse({"ok": False, "error": "老师还没发布作业"}, status_code=400)
-    if not photo and not text.strip():
-        return JSONResponse({"ok": False, "error": "请上传照片或填写作答"}, status_code=400)
-
-    photo_name = ""
-    raw = b""
-    media_type = ""
+    if not task or (not photo and not text.strip()):
+        return {"ok": False, "error": "请选择作业并提供照片或文字"}
+    photo_name, media = "", ""
     if photo:
-        raw = await photo.read()
-        media_type = photo.content_type or "image/jpeg"
-        if len(raw) > 12 * 1024 * 1024:
-            return JSONResponse({"ok": False, "error": "照片过大，请重拍"}, status_code=413)
-        photo_name = f"{uuid.uuid4().hex[:12]}.jpg"
-        (db.UPLOADS / photo_name).write_bytes(raw)
+        raw = await photo.read(12*1024*1024+1)
+        if not raw or len(raw) > 12*1024*1024 or quality < QUALITY_THRESHOLD:
+            return {"ok": False, "error": "请使用清晰且不超过 12 MB 的照片"}
+        if raw.startswith(b"\xff\xd8\xff"):
+            media = "image/jpeg"
+        elif raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            media = "image/png"
+        elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            media = "image/webp"
+        else:
+            return {"ok": False, "error": "仅支持 JPG、PNG 和 WebP 图片"}
+        photo_name = uuid.uuid4().hex + "." + media.split("/")[1]
+    with closing(db.conn()) as c, c:
+        c.execute("BEGIN IMMEDIATE")
+        queue = c.execute("SELECT count(*) FROM grade_jobs").fetchone()[0]
+        if queue >= 100:
+            return {"ok": False, "error": "队列已满，请稍后重试"}
+        if photo_name:
+            (db.UPLOADS / photo_name).write_bytes(raw)
+        sid = c.execute("INSERT INTO subs(task_id,uid,no,name,photo,quality,issues,status,note,at) "
+                        "VALUES(?,?,?,?,?,?,?,'grading','排队批改',?)",
+                        (task["id"],user["id"],user["username"],user["name"],photo_name,quality,issues[:200],db.now())).lastrowid
+        c.execute("INSERT INTO grade_jobs(sid,body,media,state,created) VALUES(?,?,?,'waiting',?)",
+                  (sid,text[:3000],media,time.time()))
+    _kick()
+    detail = db.sub_detail(sid)
+    if detail and not student_id:
+        _hide_pending(detail)
+    return {"ok": True, "sid": sid, "status": "grading", "sub": detail, "ahead": queue}
 
-    sid = db.add_sub(task["id"], u["id"], u["username"], u["name"], photo_name, quality, issues)
 
-    # 照片不清楚：不收，直接转老师
-    if photo and quality < QUALITY_THRESHOLD:
-        db.set_sub_result(sid, "blur", 0, "照片不清晰，已转交老师", "")
-        return {"ok": True, "sid": sid, "status": "blur", "sub": db.sub_detail(sid)}
-
-    # 参考答案要在请求里读出来（请求对象出了这个函数就没了）
-    ans_photo = None
-    if task.get("answer_image"):
-        p = db.UPLOADS / task["answer_image"]
-        if p.exists():
-            ans_photo = p.read_bytes()
-
-    db.set_sub_result(sid, "grading", 0, "批改中", "")
-    threading.Thread(
-        target=_grade_job,
-        args=(sid, raw, media_type, text, task.get("answer_text", ""), ans_photo),
-        daemon=True,
-    ).start()
-    # 立刻返回，学生端开始轮询结果
-    return {"ok": True, "sid": sid, "status": "grading", "sub": db.sub_detail(sid)}
+def _hide_pending(sub):
+    if sub["status"] == "check" and not sub.get("summary_edited"):
+        sub["summary"] = ""
+    for i in sub["items"]:
+        if not i["fixed"] and (i["need_review"] or i["conf"] < CONF_THRESHOLD):
+            i.update(correct=None, correct_answer="待核定", error_type="", analysis="", reason="", math_check="")
 
 
 @app.post("/api/subs/{sid}/del")
@@ -495,6 +526,11 @@ def sub_detail(request: Request, sid: int):
         return JSONResponse({"ok": False, "error": "记录不存在"}, status_code=404)
     if u["role"] == "student" and d["uid"] != u["id"]:
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
+    if u["role"] == "student":
+        _hide_pending(d)
+    if u["role"] == "teacher":
+        with closing(db.conn()) as c:
+            d["events"] = [dict(e) for e in c.execute("SELECT * FROM grade_events WHERE sid=? ORDER BY id", (sid,))]
     return {"ok": True, "sub": d}
 
 
@@ -502,7 +538,7 @@ def sub_detail(request: Request, sid: int):
 async def fix_item(request: Request, item_id: int, payload: dict):
     if not need(request, "teacher"):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
-    sid = db.fix_item(item_id, bool(payload.get("correct")))
+    sid = db.fix_item(item_id, bool(payload.get("correct")), me(request)["id"])
     if sid is None:
         return JSONResponse({"ok": False, "error": "题目不存在"}, status_code=404)
     return {"ok": True, "sub": db.sub_detail(sid)}
@@ -618,7 +654,7 @@ async def item_similar(request: Request, item_id: int, payload: dict = None):
             pass
 
     try:
-        got = grader.make_similar(it)
+        got = await run_in_threadpool(grader.make_similar, it)
     except grader.GraderError as e:
         return JSONResponse({"ok": False, "error": "暂时无法生成练习，请稍后再试"}, status_code=503)
     db.set_item_similar(item_id, json.dumps(got, ensure_ascii=False))
@@ -790,6 +826,9 @@ def handout(request: Request, task_id: int = 0, force: int = 0, named: bool = Fa
         db.set_handout(task["id"], json.dumps(saved, ensure_ascii=False), st["count"])
     rows = [{**m, **r} for r, m in zip(st["rows"], saved["material"])]
     return HTMLResponse(render_handout(task, rows, st, named))
+
+
+studio.register(app, need, STATIC)
 
 
 if __name__ == "__main__":

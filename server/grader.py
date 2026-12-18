@@ -5,6 +5,7 @@
 """
 import base64
 import json
+import math
 import re
 import socket
 import time
@@ -143,7 +144,7 @@ def _post(messages, max_tokens=1500):
 
 
 SYSTEM = (
-    "你是一位经验丰富的中学老师，正在批改学生交上来的作业。"
+    "你是一位经验丰富的任课教师，正在批改学生交上来的作业。"
     "你能读懂手写内容，也会自己解题判断对错。"
     "只输出 JSON，不要解释、不要代码块。"
 )
@@ -258,12 +259,14 @@ def _parse_grade(raw_text):
         try:
             conf = float(it.get("confidence"))
         except Exception:
-            conf = 0.6                        # 模型偷懒没给：按刚过阈值处理
+            conf = 0.0
+        if not math.isfinite(conf) or not 0 <= conf <= 1 or not isinstance(it.get("correct"), bool):
+            conf = 0.0
         out.append({
             "no": no,
             "point": str(it.get("point") or "综合")[:20],
-            "answer": str(it.get("answer") or "未作答")[:60],
-            "correct_answer": str(it.get("correct_answer") or "")[:80],
+            "answer": str(it["answer"] if it.get("answer") not in (None,"") else "未作答")[:60],
+            "correct_answer": str(it["correct_answer"] if it.get("correct_answer") is not None else "")[:80],
             "correct": bool(it.get("correct")),
             "error_type": ("" if it.get("correct") else str(it.get("error_type") or "未作答"))[:10],
             "confidence": max(0.0, min(1.0, conf)),
@@ -339,6 +342,7 @@ def _merge(ra, rb):
     if extra_b:
         # 校验方多读出初判没有的大题：初判可能漏题了，整卷都要人看一眼
         for it in a_items:
+            it["reason"] = "两次识别题量不同，请核对有无漏题"
             it["need_review"] = 1
             it["disagree"] = 1
         return len(a_items)
@@ -349,6 +353,7 @@ def _merge(ra, rb):
         if not b_grp:
             # 只有校验方没读到的题：别的题照常定稿，这一题退回老师
             for it in a_grp:
+                it["reason"] = "复核未读到本题"
                 it["need_review"] = 1
                 it["disagree"] = 1
             disagree += len(a_grp)
@@ -373,6 +378,16 @@ def _merge(ra, rb):
                 it["need_review"] = 1 if it["confidence"] < REVIEW_CONF else 0
             continue
 
+        if len(a_grp) == len(b_grp) and {i["no"] for i in a_grp} == {i["no"] for i in b_grp}:
+            for part in a_grp:
+                other = next(i for i in b_grp if i["no"] == part["no"])
+                disagree += _merge({"items": [part]}, {"items": [other]})
+            continue
+        if len(a_grp) > 1:
+            for part in a_grp:
+                part.update(need_review=1, disagree=1, reason="小问无法逐一对齐")
+            disagree += len(a_grp)
+            continue
         # 拆法不同：把整组当成一题来比
         a_ok = all(i["correct"] for i in a_grp)
         b_ok = all(i["correct"] for i in b_grp)
@@ -474,6 +489,11 @@ def grade_verify(ctx):
         print(f"[批改] 复核模型 {b} 失败（{e}），保留初判结果", flush=True)
         return None
     disagree = _merge(ra, rb)
+    unclear = {_stem(i["no"]) for i in rb["items"] if i["confidence"] < .3
+               or any(x in i.get("answer","") for x in ("无法辨认","看不清","无法识别"))}
+    for item in ra["items"]:
+        if _stem(item["no"]) in unclear:
+            item.update(need_review=1, reason="复核字迹不清，请核对原卷")
     review = sum(1 for it in ra["items"] if it.get("need_review"))
     sec = round(time.time() - t0, 1)
     print(f"[批改] 复核完成 {ctx['primary_model']} + {b} {sec}s，不一致 {disagree} 题，退回 {review} 题", flush=True)

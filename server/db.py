@@ -4,6 +4,7 @@
 老师建账号后，学生在任何设备登录看到的都是同一份数据。
 """
 import hashlib
+from contextlib import closing
 import secrets
 import sqlite3
 from datetime import datetime
@@ -72,9 +73,41 @@ CREATE TABLE IF NOT EXISTS items(
   fixed INTEGER DEFAULT 0,
   need_review INTEGER DEFAULT 0,   -- 定稿置信度低于 60%，必须老师看一眼
   disagree INTEGER DEFAULT 0,      -- 两个模型结论不一致：已按高置信度定稿，仅作提示
-  changed INTEGER DEFAULT 0,       -- 老师改判过：用来统计 AI 的真实准确率
+  changed INTEGER DEFAULT 0,       -- 老师曾改判，不能推算全体准确率
   similar TEXT DEFAULT ''          -- 举一反三：缓存的 3 道变式题（JSON）
 );
+CREATE TABLE IF NOT EXISTS grade_jobs(
+ sid INTEGER PRIMARY KEY, body TEXT, media TEXT, state TEXT, started REAL, created REAL, retries INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS grade_events(
+ id INTEGER PRIMARY KEY, sid INTEGER, item_id INTEGER, stage TEXT, verdict INTEGER, conf REAL,
+ reason TEXT, actor INTEGER, at TEXT, automatic INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS grade_events_item ON grade_events(item_id);
+CREATE INDEX IF NOT EXISTS subs_by_student ON subs(uid,task_id,id);
+CREATE INDEX IF NOT EXISTS grade_events_sid ON grade_events(sid,item_id);
+CREATE TABLE IF NOT EXISTS audits(
+ item_id INTEGER PRIMARY KEY, prediction INTEGER, label INTEGER, auto INTEGER, teacher INTEGER, at TEXT
+);
+CREATE TABLE IF NOT EXISTS trials(
+ task_id INTEGER PRIMARY KEY, manual REAL, assisted REAL, cost REAL, note TEXT
+);
+CREATE TABLE IF NOT EXISTS lessons(
+ id INTEGER PRIMARY KEY, task_id INTEGER, point TEXT, title TEXT, guide TEXT, cards TEXT, published TEXT
+);
+CREATE TABLE IF NOT EXISTS targets(
+ lesson INTEGER, uid INTEGER, original INTEGER, total INTEGER, level INTEGER,
+ step INTEGER DEFAULT 0, due TEXT, PRIMARY KEY(lesson,uid)
+);
+CREATE TABLE IF NOT EXISTS practices(
+ id INTEGER PRIMARY KEY, lesson INTEGER, uid INTEGER, step INTEGER, level INTEGER,
+ response TEXT, correct INTEGER, at TEXT, via TEXT
+);
+CREATE TABLE IF NOT EXISTS practice_reviews(
+ id INTEGER PRIMARY KEY, practice INTEGER, actor INTEGER, previous INTEGER, verdict INTEGER, at TEXT
+);
+CREATE INDEX IF NOT EXISTS practice_review_idx ON practice_reviews(practice);
+CREATE UNIQUE INDEX IF NOT EXISTS practice_round ON practices(lesson,uid,step);
 CREATE INDEX IF NOT EXISTS idx_items_sub ON items(sub_id);
 CREATE INDEX IF NOT EXISTS idx_subs_task ON subs(task_id);
 """
@@ -85,7 +118,22 @@ def now() -> str:
 
 
 def hash_pwd(pwd: str) -> str:
-    return hashlib.sha256(("hw-salt:" + pwd).encode()).hexdigest()
+    salt = secrets.token_hex(16)
+    return "pbkdf2$" + salt + "$" + _derive(pwd, salt)
+
+
+def _derive(pwd, salt):
+    return hashlib.pbkdf2_hmac("sha256", pwd.encode(), bytes.fromhex(salt), 600000).hex()
+
+
+def _matches(pwd, stored):
+    if not isinstance(pwd, str):
+        return False
+    if stored.startswith("pbkdf2$"):
+        _, salt, digest = stored.split("$")
+        return secrets.compare_digest(digest, _derive(pwd, salt))
+    old = hashlib.sha256(("hw-salt:" + pwd).encode()).hexdigest()
+    return secrets.compare_digest(old, stored)
 
 
 def conn():
@@ -117,6 +165,11 @@ def init():
     if "mastered" not in icols:
         c.execute("ALTER TABLE items ADD COLUMN mastered INTEGER NOT NULL DEFAULT 0")
     scols = [r[1] for r in c.execute("PRAGMA table_info(subs)")]
+    for field in ("reason", "math_check"):
+        if field not in icols:
+            c.execute(f"ALTER TABLE items ADD COLUMN {field} TEXT DEFAULT ''")
+    if "elapsed" not in scols:
+        c.execute("ALTER TABLE subs ADD COLUMN elapsed REAL")
     if "summary_edited" not in scols:
         c.execute("ALTER TABLE subs ADD COLUMN summary_edited INTEGER DEFAULT 0")
     if "verify" not in scols:
@@ -127,13 +180,16 @@ def init():
             "INSERT INTO users(role,username,name,pwd,created) VALUES('teacher','teacher','班主任',?,?)",
             (hash_pwd("123456"), now()),
         )
-    # 上次进程被直接关掉时，可能留下卡在「批改中」的记录；启动时统一收尾，
-    # 否则页面会一直显示批改中。
-    c.execute("UPDATE subs SET status='error', note='批改被中断，请重新提交' WHERE status='grading'")
-    # 后台复核没跑完就重启了：初判结果已经落库，直接当作复核结束
-    c.execute("UPDATE subs SET verify='' WHERE verify='pending'")
+    # 单进程运行。重启后只恢复尚未产生初判的任务，其余交教师核实。
+    c.execute("DELETE FROM grade_jobs WHERE sid NOT IN (SELECT id FROM subs WHERE status='grading')")
+    c.execute("UPDATE grade_jobs SET state='waiting' WHERE state='running'")
+    c.execute("UPDATE subs SET status='error', note='批改被中断，请重新提交' "
+              "WHERE status='grading' AND id NOT IN (SELECT sid FROM grade_jobs)")
+    interrupted = [r[0] for r in c.execute("SELECT id FROM subs WHERE verify='pending'")]
     c.commit()
     c.close()
+    for sid in interrupted:
+        verify_failed(sid, "复核中断，请教师核定")
 
 
 def get_handout(task_id: int):
@@ -189,7 +245,10 @@ def login(username: str, pwd: str, role: str):
     row = c.execute(
         "SELECT * FROM users WHERE username=? AND role=?", (username.strip(), role)
     ).fetchone()
-    if row and row["pwd"] == hash_pwd(pwd):
+    if row and _matches(pwd, row["pwd"]):
+        if not row["pwd"].startswith("pbkdf2$"):
+            c.execute("UPDATE users SET pwd=? WHERE id=? AND pwd=?", (hash_pwd(pwd), row["id"], row["pwd"]))
+            c.commit()
         c.close()
         return dict(row)
     c.close()
@@ -264,14 +323,17 @@ def add_user(role, username, name, pwd) -> tuple[bool, str]:
     return True, ""
 
 
-def change_pwd(uid, old, new) -> bool:
+def change_pwd(uid, old, new, keep_token="") -> bool:
     """本人改密码：先核对原密码。"""
     c = conn()
     row = c.execute("SELECT pwd FROM users WHERE id=?", (uid,)).fetchone()
-    if not row or row["pwd"] != hash_pwd(old):
+    if not row or not _matches(old, row["pwd"]):
         c.close()
         return False
-    c.execute("UPDATE users SET pwd=? WHERE id=?", (hash_pwd(new), uid))
+    if not c.execute("UPDATE users SET pwd=? WHERE id=? AND pwd=?", (hash_pwd(new), uid, row["pwd"])).rowcount:
+        c.close()
+        return False
+    c.execute("DELETE FROM sessions WHERE uid=? AND token!=?", (uid, keep_token))
     c.commit()
     c.close()
     return True
@@ -279,7 +341,9 @@ def change_pwd(uid, old, new) -> bool:
 
 def reset_pwd(username, pwd) -> bool:
     c = conn()
-    cur = c.execute("UPDATE users SET pwd=? WHERE username=?", (hash_pwd(pwd), username))
+    cur = c.execute("UPDATE users SET pwd=? WHERE username=? AND role='student'", (hash_pwd(pwd), username))
+    if cur.rowcount:
+        c.execute("DELETE FROM sessions WHERE uid=(SELECT id FROM users WHERE username=?)", (username,))
     c.commit()
     ok = cur.rowcount > 0
     c.close()
@@ -327,14 +391,18 @@ def apply_verify(sid, items, status, score, note):
         if not hit:
             continue
         iid, fixed = hit
+        _event(c, sid, iid, "复核", bool(it.get("correct")), it.get("confidence"),
+               it.get("reason", "") or ("两次判读不一致" if it.get("disagree") else ""),
+               automatic=not fixed and not it.get("need_review") and it.get("confidence",0)>=REVIEW_CONF)
         if fixed:
             continue
         c.execute(
             "UPDATE items SET correct=?, correct_answer=?, error_type=?, analysis=?,"
-            " conf=?, disagree=?, need_review=? WHERE id=?",
+            " conf=?, disagree=?, need_review=?, reason=?, math_check=? WHERE id=?",
             (1 if it.get("correct") else 0, it.get("correct_answer", ""), it.get("error_type", ""),
              it.get("analysis", ""), float(it.get("confidence", 1) or 0),
-             1 if it.get("disagree") else 0, 1 if it.get("need_review") else 0, iid),
+             1 if it.get("disagree") else 0, 1 if it.get("need_review") else 0,
+             it.get("reason", ""), it.get("math_check", ""), iid),
         )
     # 复核期间可能有人改判或删题，不能用旧卷算出的分数覆盖老师的结果。
     if any(r["fixed"] for r in rows) or len(rows) != len(items):
@@ -360,22 +428,60 @@ def set_summary(sid, text: str) -> bool:
     return ok
 
 
-def add_items(sid, items):
-    c = conn()
+def _event(c, sid, iid, stage, correct, conf, reason, actor=None, automatic=False):
+    c.execute("INSERT INTO grade_events(sid,item_id,stage,verdict,conf,reason,actor,at,automatic)"
+              " VALUES(?,?,?,?,?,?,?,?,?)", (sid, iid, stage, int(correct), conf, reason, actor, now(), int(automatic)))
+
+
+def verify_failed(sid, reason="复核未完成，请教师核定"):
+    with closing(conn()) as c, c:
+        c.execute("UPDATE items SET need_review=1, reason=? WHERE sub_id=? AND fixed=0", (reason, sid))
+        for r in c.execute("SELECT * FROM items WHERE sub_id=? AND fixed=0", (sid,)):
+            _event(c, sid, r["id"], "复核异常", r["correct"], r["conf"], reason)
+        _recalculate(c, sid)
+        c.execute("UPDATE subs SET verify='failed' WHERE id=?", (sid,))
+
+
+def bounds(items):
+    pending = [r for r in items if not r["fixed"] and (r["need_review"] or r["conf"] < REVIEW_CONF)]
+    known = sum(bool(r["correct"]) for r in items) - sum(bool(r["correct"]) for r in pending)
+    n = max(len(items), 1)
+    return dict(low=round(known*100/n), high=round((known+len(pending))*100/n), pending=len(pending))
+
+
+def add_ranges(rows):
+    ids = [s["id"] for s in rows if s["status"] == "check"]
+    items = _items_of(ids)
+    for s in rows:
+        s["bounds"] = bounds(items[s["id"]]) if s["id"] in items else None
+    return rows
+
+
+def _record_items(c, sid, items, stage):
     for i, it in enumerate(items, 1):
-        c.execute(
-            "INSERT INTO items(sub_id,seq,no,point,answer,correct_answer,correct,error_type,conf,analysis,need_review,disagree)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                sid, i, str(it.get("no", i)), it.get("point", ""), it.get("answer", ""),
-                it.get("correct_answer", ""), 1 if it.get("correct") else 0,
-                it.get("error_type", ""), float(it.get("confidence", 1) or 0),
-                it.get("analysis", ""), 1 if it.get("need_review") else 0,
-                1 if it.get("disagree") else 0,
-            ),
+        cur = c.execute(
+            "INSERT INTO items(sub_id,seq,no,point,answer,correct_answer,correct,error_type,conf,analysis,"
+            "need_review,disagree,reason,math_check) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (sid, i, str(it.get("no", i)), it.get("point", ""), it.get("answer", ""),
+             it.get("correct_answer", ""), int(bool(it.get("correct"))), it.get("error_type", ""),
+             float(it.get("confidence", 1) or 0), it.get("analysis", ""), int(bool(it.get("need_review"))),
+             int(bool(it.get("disagree"))), it.get("reason", ""), it.get("math_check", "")),
         )
-    c.commit()
-    c.close()
+        _event(c, sid, cur.lastrowid, stage, bool(it.get("correct")), it.get("confidence"),
+               it.get("reason", ""), automatic=stage=="单次判读" and not it.get("need_review") and it.get("confidence",0)>=REVIEW_CONF)
+
+
+def add_items(sid, items):
+    with closing(conn()) as c, c:
+        _record_items(c, sid, items, "初判")
+
+
+def save_initial(sid, items, status, score, note, summary, verify, elapsed):
+    with closing(conn()) as c, c:
+        cur = c.execute("UPDATE subs SET status=?, score=?, note=?, summary=?, verify=?, elapsed=? WHERE id=?",
+                        (status, score, note, summary, "pending" if verify else "single", elapsed, sid))
+        if cur.rowcount:
+            _record_items(c, sid, items, "初判" if verify else "单次判读")
 
 
 def del_sub(sid):
@@ -387,6 +493,9 @@ def del_sub(sid):
         c.close()
         return False
     tid = row["task_id"]
+    c.execute("DELETE FROM grade_jobs WHERE sid=?", (sid,))
+    c.execute("DELETE FROM audits WHERE item_id IN (SELECT id FROM items WHERE sub_id=?)", (sid,))
+    c.execute("DELETE FROM grade_events WHERE sid=?", (sid,))
     c.execute("DELETE FROM items WHERE sub_id=?", (sid,))
     c.execute("DELETE FROM subs WHERE id=?", (sid,))
     c.execute("UPDATE tasks SET handout_html='', handout_n=-1 WHERE id=?", (tid,))
@@ -405,11 +514,12 @@ def sub_detail(sid):
     c.close()
     d = dict(s)
     d["items"] = [dict(i) for i in items]
+    d["bounds"] = bounds(items)
     return d
 
 
-def fix_item(item_id, correct: bool):
-    """老师改判一道题。changed=1 记下「AI 判错了」——这是最硬的准确率数据。"""
+def fix_item(item_id, correct: bool, actor=None):
+    """记录教师是否曾改判，与独立抽检分开统计。"""
     c = conn()
     c.execute("BEGIN IMMEDIATE")
     row = c.execute("SELECT sub_id, correct FROM items WHERE id=?", (item_id,)).fetchone()
@@ -423,6 +533,7 @@ def fix_item(item_id, correct: bool):
         " changed=CASE WHEN changed=1 THEN 1 ELSE ? END WHERE id=?",
         (new, new, moved, item_id),
     )
+    _event(c, row["sub_id"], item_id, "教师核定", new, None, "改判" if moved else "确认", actor)
     _recalculate(c, row["sub_id"])
     c.commit()
     sid = row["sub_id"]
@@ -451,9 +562,7 @@ def _recalculate(c, sid):
     if not items:
         c.execute("UPDATE subs SET status='error', score=0, note='没有可计分题目，请重新提交' WHERE id=?", (sid,))
         return
-    total = len(items)
-    right = sum(1 for i in items if i["correct"])
-    score = round(right / total * 100)
+    score = bounds(items)["low"]
     pending = [i for i in items if (i["conf"] < REVIEW_CONF or i["need_review"]) and not i["fixed"]]
     status = "check" if pending else "ok"
     note = f"有 {len(pending)} 题待老师确认" if pending else ""
@@ -461,7 +570,7 @@ def _recalculate(c, sid):
 
 
 def ai_stats():
-    """给参赛材料用的准确率口径：AI 初判了多少题、老师改了几题、还有几题待确认。"""
+    """教师核定工作量：AI 初判了多少题、老师改了几题、还有几题待确认。"""
     c = conn()
     total = c.execute("SELECT COUNT(*) FROM items").fetchone()[0]
     fixed = c.execute("SELECT COUNT(*) FROM items WHERE fixed=1").fetchone()[0]
@@ -501,7 +610,7 @@ def list_subs(task_id):
         "SELECT * FROM subs WHERE task_id=? ORDER BY no", (task_id,)
     ).fetchall()
     c.close()
-    return sorted(_with_attempt(rows), key=lambda r: (r["no"], r["attempt"]))
+    return add_ranges(sorted(_with_attempt(rows), key=lambda r: (r["no"], r["attempt"])))
 
 
 def my_subs(task_id, uid):
@@ -510,7 +619,7 @@ def my_subs(task_id, uid):
         "SELECT * FROM subs WHERE task_id=? AND uid=? ORDER BY id", (task_id, uid)
     ).fetchall()
     c.close()
-    return list(reversed(_with_attempt(rows)))      # 最新的排最前
+    return add_ranges(list(reversed(_with_attempt(rows))))      # 最新的排最前
 
 
 def students():
@@ -528,8 +637,8 @@ def student_overview(task_id=0):
     out = []
     for st in stus:
         allr = c.execute(
-            "SELECT status, score FROM subs WHERE uid=?", (st["uid"],)).fetchall()
-        scored = [r["score"] for r in allr if r["status"] in ("ok", "check")]
+            "SELECT status, score, verify FROM subs WHERE uid=?", (st["uid"],)).fetchall()
+        scored = [r["score"] for r in allr if r["status"] == "ok" and r["verify"] != "pending"]
         cur = None
         if task_id:
             cur = c.execute(
@@ -564,7 +673,7 @@ def student_subs(uid):
         "SELECT s.*, COALESCE(t.title,'') AS task_title, COALESCE(t.subject,'') AS subject "
         "FROM subs s LEFT JOIN tasks t ON t.id=s.task_id WHERE s.uid=? ORDER BY s.id", (uid,)).fetchall()
     c.close()
-    return sorted(_with_attempt(rows), key=lambda r: -r["id"])
+    return add_ranges(sorted(_with_attempt(rows), key=lambda r: -r["id"]))
 
 
 def set_note(sid, note):
@@ -605,7 +714,7 @@ def _latest_ok_subs(where="", args=()):
     rows = c.execute(
         "SELECT s.*, t.title AS task_title, t.subject AS subject "
         "FROM subs s JOIN tasks t ON t.id=s.task_id "
-        "WHERE s.status IN ('ok','check') "
+        "WHERE s.status='ok' AND s.verify!='pending' "
         "  AND s.id=(SELECT MAX(s2.id) FROM subs s2 WHERE s2.uid=s.uid AND s2.task_id=s.task_id "
         "            AND s2.status IN ('ok','check')) " + where +
         " ORDER BY s.no",
@@ -636,7 +745,7 @@ def mark_mastered(uid, item_id, mastered):
     cur = c.execute(
         "UPDATE items SET mastered=? WHERE id=? AND correct=0 "
         "AND (fixed=1 OR (need_review=0 AND conf>=?)) "
-        "AND sub_id IN (SELECT id FROM subs WHERE uid=? AND status IN ('ok','check') AND verify!='pending')",
+        "AND sub_id IN (SELECT id FROM subs WHERE uid=? AND status='ok' AND verify!='pending')",
         (int(mastered), item_id, REVIEW_CONF, uid),
     )
     c.commit()
