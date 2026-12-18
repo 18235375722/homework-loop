@@ -543,7 +543,7 @@ def make_handout(rows: list[dict]) -> list[dict]:
     if not rows:
         return []
     info = "\n".join(
-        f"{i+1}. 考点：{r['point']}｜错误率 {r['rate']}%（{r['wrong']}/{r['total']} 人）｜主要错因：{r['error_type']}"
+        f"{i+1}. 考点：{r['point']}｜错误率 {r['rate']}%（{r['wrong']}/{r['total']} 题次）｜主要错因：{r['error_type']}"
         for i, r in enumerate(rows)
     )
     try:

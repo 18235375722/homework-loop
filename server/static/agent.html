@@ -6,8 +6,8 @@
 <title>知芽 · 小助教</title>
 <style>
 :root{
-  --brand:#16a06a;--brand-d:#0f8455;--brand-soft:#eefaf4;--brand-line:#cdeade;
-  --ink:#17171a;--ink2:#4c4c52;--ink3:#8e8e95;--ink4:#b9b9bf;
+  --brand:#08795c;--brand-d:#075743;--brand-soft:#e8f6ee;--brand-line:#bfdfcf;
+  --ink:#153b32;--ink2:#406055;--ink3:#63796f;--ink4:#758b81;
   --line:#ececef;--bg:#f8fcf9;--side:#f2faf6;--hover:#e6f6ee;--card:#fff;
   --shadow:0 1px 2px rgba(16,16,24,.04),0 8px 24px rgba(16,16,24,.05);
 }
@@ -220,7 +220,7 @@ input:focus{border-color:var(--brand-line);background:#fff}
 
 <script>
 const S = { role:null, model:'flutter', models:[], sessions:[], cur:null, busy:false, imgs:[] };
-const LS = 'hw_agent_v3';
+let LS;
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -465,7 +465,7 @@ async function send(){
 
   const m = S.models.find(x => x.key === S.model) || {};
   if (S.imgs.length && m.vision === false){
-    toast(m.label + ' 看不了图片，换个模型再发');
+    toast('请切换到「能看图」分组后再发送图片');
     return;
   }
 
@@ -580,6 +580,7 @@ async function boot(){
   catch(e){ renderLogin(); return; }
 
   S.role = cfg.role;
+  LS = 'hw_agent_v4_' + cfg.uid;
   S.models = cfg.models || [];
   S.model = cfg.default || (S.models[0] || {}).key;
   $('who').textContent = cfg.name + ' · ' + (cfg.role === 'teacher' ? '老师' : '学生');

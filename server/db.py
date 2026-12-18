@@ -114,6 +114,8 @@ def init():
         c.execute("ALTER TABLE items ADD COLUMN disagree INTEGER DEFAULT 0")
     if "similar" not in icols:
         c.execute("ALTER TABLE items ADD COLUMN similar TEXT DEFAULT ''")
+    if "mastered" not in icols:
+        c.execute("ALTER TABLE items ADD COLUMN mastered INTEGER NOT NULL DEFAULT 0")
     scols = [r[1] for r in c.execute("PRAGMA table_info(subs)")]
     if "summary_edited" not in scols:
         c.execute("ALTER TABLE subs ADD COLUMN summary_edited INTEGER DEFAULT 0")
@@ -317,6 +319,7 @@ def set_verify(sid, state: str):
 def apply_verify(sid, items, status, score, note):
     """把后台复核后的逐题结论写回数据库（老师已经改判过的题不动）。"""
     c = conn()
+    c.execute("BEGIN IMMEDIATE")
     rows = c.execute("SELECT id, no, fixed FROM items WHERE sub_id=? ORDER BY seq", (sid,)).fetchall()
     by_no = {str(r["no"]): (r["id"], r["fixed"]) for r in rows}
     for it in items:
@@ -333,8 +336,13 @@ def apply_verify(sid, items, status, score, note):
              it.get("analysis", ""), float(it.get("confidence", 1) or 0),
              1 if it.get("disagree") else 0, 1 if it.get("need_review") else 0, iid),
         )
-    c.execute("UPDATE subs SET status=?, score=?, note=?, verify='' WHERE id=?",
-              (status, score, note, sid))
+    # 复核期间可能有人改判或删题，不能用旧卷算出的分数覆盖老师的结果。
+    if any(r["fixed"] for r in rows) or len(rows) != len(items):
+        _recalculate(c, sid)
+        c.execute("UPDATE subs SET verify='' WHERE id=?", (sid,))
+    else:
+        c.execute("UPDATE subs SET status=?, score=?, note=?, verify='' WHERE id=?",
+                  (status, score, note, sid))
     c.commit()
     c.close()
 
@@ -403,6 +411,7 @@ def sub_detail(sid):
 def fix_item(item_id, correct: bool):
     """老师改判一道题。changed=1 记下「AI 判错了」——这是最硬的准确率数据。"""
     c = conn()
+    c.execute("BEGIN IMMEDIATE")
     row = c.execute("SELECT sub_id, correct FROM items WHERE id=?", (item_id,)).fetchone()
     if not row:
         c.close()
@@ -410,14 +419,14 @@ def fix_item(item_id, correct: bool):
     new = 1 if correct else 0
     moved = 1 if int(row["correct"]) != new else 0
     c.execute(
-        "UPDATE items SET correct=?, fixed=1, need_review=0,"
+        "UPDATE items SET correct=?, fixed=1, need_review=0, mastered=CASE WHEN correct=? THEN mastered ELSE 0 END,"
         " changed=CASE WHEN changed=1 THEN 1 ELSE ? END WHERE id=?",
-        (new, moved, item_id),
+        (new, new, moved, item_id),
     )
+    _recalculate(c, row["sub_id"])
     c.commit()
     sid = row["sub_id"]
     c.close()
-    refresh_sub(sid)
     return sid
 
 
@@ -429,32 +438,26 @@ def del_item(item_id):
         c.close()
         return None
     c.execute("DELETE FROM items WHERE id=?", (item_id,))
+    _recalculate(c, row["sub_id"])
     c.commit()
     sid = row["sub_id"]
     c.close()
-    refresh_sub(sid)
     return sid
 
 
-def refresh_sub(sid):
+def _recalculate(c, sid):
     """按逐题结果重算分数；置信度低于 60% 的题决定是否仍在待核对。"""
-    c = conn()
     items = c.execute("SELECT correct,conf,fixed,need_review FROM items WHERE sub_id=?", (sid,)).fetchall()
     if not items:
-        c.close()
+        c.execute("UPDATE subs SET status='error', score=0, note='没有可计分题目，请重新提交' WHERE id=?", (sid,))
         return
     total = len(items)
     right = sum(1 for i in items if i["correct"])
     score = round(right / total * 100)
     pending = [i for i in items if (i["conf"] < REVIEW_CONF or i["need_review"]) and not i["fixed"]]
     status = "check" if pending else "ok"
-    left = [i for i in items if i["conf"] < REVIEW_CONF]
-    note = f"第 {len(left)} 题字迹不清，老师已核定" if left and not pending else (
-        f"有 {len(pending)} 题待老师确认" if pending else ""
-    )
+    note = f"有 {len(pending)} 题待老师确认" if pending else ""
     c.execute("UPDATE subs SET status=?, score=?, note=? WHERE id=?", (status, score, note, sid))
-    c.commit()
-    c.close()
 
 
 def ai_stats():
@@ -530,13 +533,14 @@ def student_overview(task_id=0):
         cur = None
         if task_id:
             cur = c.execute(
-                "SELECT id, status, score, at FROM subs WHERE uid=? AND task_id=? ORDER BY id DESC LIMIT 1",
+                "SELECT id, status, verify, score, at FROM subs WHERE uid=? AND task_id=? ORDER BY id DESC LIMIT 1",
                 (st["uid"], task_id)).fetchone()
         out.append({
             "uid": st["uid"], "no": st["no"], "name": st["name"],
             "subs": len(allr),
             "avg": round(sum(scored) / len(scored), 1) if scored else 0,
             "cur_status": (cur["status"] if cur else "none"),
+            "cur_verify": (cur["verify"] if cur else ""),
             "cur_score": (cur["score"] if cur else 0),
             "cur_sub": (cur["id"] if cur else 0),
             "cur_at": (cur["at"] if cur else ""),
@@ -626,6 +630,20 @@ def _items_of(sub_ids):
     return out
 
 
+def mark_mastered(uid, item_id, mastered):
+    """学生自评独立于批改，只有本人已定稿的错题可标记。"""
+    c = conn()
+    cur = c.execute(
+        "UPDATE items SET mastered=? WHERE id=? AND correct=0 "
+        "AND (fixed=1 OR (need_review=0 AND conf>=?)) "
+        "AND sub_id IN (SELECT id FROM subs WHERE uid=? AND status IN ('ok','check') AND verify!='pending')",
+        (int(mastered), item_id, REVIEW_CONF, uid),
+    )
+    c.commit()
+    c.close()
+    return cur.rowcount == 1
+
+
 def wrong_book(uid=None):
     """错题本。uid 给了就只看这个学生，否则全班。
     返回 [每个学生 {uid,no,name,subs,wrongs:[...]}]"""
@@ -653,7 +671,9 @@ def wrong_book(uid=None):
                 "point": it["point"] or "综合", "answer": it["answer"],
                 "correct_answer": it["correct_answer"], "error_type": it["error_type"] or "未作答",
                 "analysis": it["analysis"] or "", "similar": it["similar"] or "",
-                "conf": it["conf"], "need_review": it["need_review"],
+                "conf": it["conf"], "mastered": bool(it["mastered"]), "photo": s["photo"],
+                "need_review": s["verify"] == "pending" or (not it["fixed"] and
+                                bool(it["need_review"] or it["conf"] < REVIEW_CONF)),
                 "task": s["task_title"], "subject": s["subject"], "at": s["at"],
             })
 
@@ -664,7 +684,7 @@ def wrong_book(uid=None):
         p["wrong"] = len(p["wrongs"])
         p["points"] = _top_points(p["wrongs"], 3)
         p.pop("scored")
-        p["wrongs"].sort(key=lambda x: (x["task"], x["seq"]))
+        p["wrongs"].sort(key=lambda x: (-x["sub_id"], x["seq"]))
         out.append(p)
     # 没交过作业的学生也要出现在班级名单里（只有看全班时才补）
     if not uid:
@@ -696,13 +716,13 @@ def class_report():
         for it in items.get(s["id"], []):
             total_items += 1
             pt = it["point"] or "综合"
-            b = by_point.setdefault(pt, {"point": pt, "total": 0, "wrong": 0, "names": set(), "types": {}})
+            b = by_point.setdefault(pt, {"point": pt, "total": 0, "wrong": 0, "names": {}, "types": {}})
             b["total"] += 1
             if it["correct"]:
                 continue
             wrong_items += 1
             b["wrong"] += 1
-            b["names"].add(s["name"])
+            b["names"][s["uid"]] = s["name"]
             t = it["error_type"] or "未作答"
             b["types"][t] = b["types"].get(t, 0) + 1
             by_type[t] = by_type.get(t, 0) + 1
@@ -715,7 +735,7 @@ def class_report():
         weak.append({
             "point": b["point"], "total": b["total"], "wrong": b["wrong"],
             "rate": round(b["wrong"] / b["total"] * 100, 1),
-            "names": sorted(b["names"]), "error_type": main,
+            "names": sorted(b["names"].values()), "error_type": main,
         })
     weak.sort(key=lambda r: (-r["rate"], -r["wrong"]))
 

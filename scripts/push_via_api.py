@@ -2,8 +2,10 @@
 
 令牌来源（按顺序）：环境变量 GH_TOKEN、项目根 _pat.txt、项目根 _ghtoken.txt
 用法：python scripts/push_via_api.py [仓库名]
+已有仓库可设置 PUSH_BASE 为本地改动前的提交号，只发布该提交到 HEAD 的新增和修改。
 """
 import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -107,10 +109,62 @@ def seed_commit(tok, login):
     return head_commit(tok, login)
 
 
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+
+def blob_sha(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def push_changes(tok, login, start):
+    """以远端现有树为基准，仅应用已提交的修改，检测远端文件冲突。"""
+    remote = git("remote", "get-url", "origin").decode().strip().removesuffix(".git")
+    if not remote.endswith("/%s/%s" % (login, REPO)):
+        raise SystemExit("登录账号或仓库与 origin 不符，已停止")
+    root = "/repos/%s/%s" % (login, REPO)
+    base = api(root + "/git/ref/heads/main", tok)["object"]["sha"]
+    tree = api(root + "/git/trees/" + base + "?recursive=1", tok)
+    if tree.get("truncated"):
+        raise SystemExit("远端文件清单不完整，已停止")
+    remote_files = {item["path"]: item["sha"] for item in tree["tree"]}
+    start = git("rev-parse", "--verify", start + "^{commit}").decode().strip()
+    end = git("rev-parse", "HEAD").decode().strip()
+    if git("diff", "--name-only", "--no-renames", "--diff-filter=D", start, end):
+        raise SystemExit("增量发布不处理删除和重命名")
+    changes = []
+    for rel in git("diff", "--name-only", "-z", start, end).decode().split("\0"):
+        if not rel:
+            continue
+        data = git("show", end + ":" + rel)
+        if remote_files.get(rel) == blob_sha(data):
+            continue
+        if rel in remote_files:
+            if not git("ls-tree", start, "--", rel):
+                raise SystemExit("远端已存在同名文件：" + rel)
+            old = git("show", start + ":" + rel)
+            if remote_files[rel] not in {blob_sha(old), blob_sha(old.replace(b"\n", b"\r\n"))}:
+                raise SystemExit("远端有不同修改，已停止：" + rel)
+        elif git("ls-tree", start, "--", rel):
+            raise SystemExit("远端缺少原文件，已停止：" + rel)
+        changes.append({"path": rel, "mode": "100644", "type": "blob", "content": data.decode()})
+    if not changes:
+        print("远端内容已同步", base)
+        return
+    new_tree = api(root + "/git/trees", tok, "POST", {"base_tree": tree["sha"], "tree": changes})
+    msg = git("log", "-1", "--format=%B", end).decode().strip()
+    commit = api(root + "/git/commits", tok, "POST",
+                 {"message": msg, "tree": new_tree["sha"], "parents": [base]})
+    result = api(root + "/git/refs/heads/main", tok, "PATCH", {"sha": commit["sha"], "force": False})
+    print("已发布", len(changes), "个文件，提交", result["object"]["sha"])
+
+
 def main():
     tok = token()
     login = api("/user", tok)["login"]
     print("账号：" + login)
+    if os.environ.get("PUSH_BASE"):
+        return push_changes(tok, login, os.environ["PUSH_BASE"])
 
     repo, existed = ensure_repo(tok, login)
     base = head_commit(tok, login)

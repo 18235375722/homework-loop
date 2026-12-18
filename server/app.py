@@ -31,7 +31,7 @@ async def no_store(request: Request, call_next):
     返回键、后退缓存都不会再带出上一个人的界面。"""
     resp = await call_next(request)
     p = request.url.path
-    if p in ("/", "/agent") or p.startswith("/api/"):
+    if p in ("/", "/agent") or p.startswith(("/api/", "/uploads/")):
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
         resp.headers["Pragma"] = "no-cache"
     return resp
@@ -117,7 +117,7 @@ async def set_model(request: Request):
     body = await request.json()
     m = body.get("model") or ""
     if not grader.set_primary(m):
-        return {"ok": False, "error": "这个模型不在池子里"}
+        return {"ok": False, "error": "该批改方式不可用"}
     print(f"[批改] 老师手动切换主力模型 -> {m}", flush=True)
     return {"ok": True, "current": m}
 
@@ -153,7 +153,7 @@ def agent_config(request: Request):
     u = need(request)
     if not u:
         return JSONResponse({"ok": False, "error": "未登录"}, status_code=401)
-    return {"ok": True, "role": u["role"], "name": u["name"],
+    return {"ok": True, "role": u["role"], "name": u["name"], "uid": u["id"],
             "default": agent.DEFAULT_MODEL,
             "models": [{"key": k, "label": v["label"], "hint": v["hint"], "vision": v["vision"]}
                        for k, v in agent.MODELS.items()]}
@@ -180,7 +180,16 @@ async def agent_chat(request: Request):
 
 
 @app.get("/uploads/{name}")
-def upload(name: str):
+def upload(request: Request, name: str):
+    u = need(request)
+    if not u or Path(name).name != name or name in (".", ".."):
+        return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
+    if u["role"] != "teacher":
+        c = db.conn()
+        own = c.execute("SELECT 1 FROM subs WHERE photo=? AND uid=?", (name, u["id"])).fetchone()
+        c.close()
+        if not own:
+            return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     p = db.UPLOADS / name
     if not p.exists():
         return JSONResponse({"ok": False, "error": "文件不存在"}, status_code=404)
@@ -232,9 +241,9 @@ def state(request: Request, task_id: int = 0):
         subs = db.my_subs(task["id"], u["id"]) if task else []
         return {
             "ok": True, "role": "student", "name": u["name"], "username": u["username"],
-            "task": task,
+            "task": {k: task[k] for k in ("id", "code", "title", "subject", "deadline")} if task else None,
             "tasks": [{k: t[k] for k in ("id", "code", "title", "subject", "deadline")} for t in tasks],
-            "subs": [{k: s[k] for k in ("id", "at", "status", "score", "note", "photo", "attempt")} for s in subs],
+            "subs": [{k: s[k] for k in ("id", "at", "status", "score", "note", "photo", "attempt", "verify")} for s in subs],
         }
 
     tasks = []
@@ -245,10 +254,10 @@ def state(request: Request, task_id: int = 0):
     subs = db.list_subs(task["id"]) if task else []
     return {
         "ok": True, "role": "teacher", "name": u["name"], "username": u["username"],
-        "task": task,
+        "task": {k: v for k, v in task.items() if k != "handout_html"} if task else None,
         "tasks": [{k: t[k] for k in ("id", "code", "title", "subject", "deadline")} for t in tasks],
         "subs": [{k: s[k] for k in ("id", "no", "name", "status", "score", "quality", "at",
-                                    "note", "photo", "attempt")} for s in subs],
+                                    "note", "photo", "attempt", "verify")} for s in subs],
         "students": [{"username": s["username"], "name": s["name"]} for s in db.students()],
         "models": [{"id": m, "label": MODEL_LABELS.get(m, m)} for m in (config.MODEL_POOL or [])],
         "grade_model": config.MODEL_POOL[0] if config.MODEL_POOL else "",
@@ -258,12 +267,15 @@ def state(request: Request, task_id: int = 0):
 # ---------------- 作业任务 ----------------
 @app.post("/api/tasks")
 async def create_task(
+    request: Request,
     title: str = Form(...),
     subject: str = Form(""),
     deadline: str = Form(""),
     answer_text: str = Form(""),
     answer_photo: UploadFile | None = File(None),
 ):
+    if not need(request, "teacher"):
+        return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     if not title.strip():
         return JSONResponse({"ok": False, "error": "请填写作业标题"}, status_code=400)
     name = ""
@@ -359,7 +371,7 @@ def _verdict(kept, blur_n=0):
     if low:
         parts.append(f"第 {'、'.join(low)} 题把握不足六成，请老师核定")
     if split:
-        parts.append(f"另有 {len(split)} 题两个模型判读不同，已按把握大的一方定稿")
+        parts.append(f"另有 {len(split)} 题复核时有分歧，已采用更有把握的结果")
     if blur_n:
         parts.append(f"另有 {blur_n} 处内容看不清，未计分")
     return status, score, "；".join(parts)
@@ -375,10 +387,10 @@ def _grade_job(sid: int, raw: bytes, media_type: str, text: str,
     try:
         res, ctx = grader.grade_primary(raw or None, media_type, text, answer_text, ans_photo)
     except grader.GraderError as e:
-        db.set_sub_result(sid, "error", 0, f"批改失败：{e}", "")
+        db.set_sub_result(sid, "error", 0, "批改服务暂不可用，请稍后重试或联系老师。", "")
         return
     except Exception as e:                                    # 兜底：别让单份作业把线程弄死
-        db.set_sub_result(sid, "error", 0, f"批改异常：{e}", "")
+        db.set_sub_result(sid, "error", 0, "暂时无法完成批改，请稍后重试。", "")
         return
 
     items = res["items"]
@@ -388,11 +400,11 @@ def _grade_job(sid: int, raw: bytes, media_type: str, text: str,
     kept_nos = {str(i["no"]) for i in kept}
     status, score, note = _verdict(kept, len(blur))
     db.add_items(sid, kept)
+    if ctx.get("verify_model"):
+        db.set_verify(sid, "pending")
     db.set_sub_result(sid, status, score, note, res["summary"])
-
     if not ctx.get("verify_model"):
         return
-    db.set_verify(sid, "pending")
     try:
         vr = grader.grade_verify(ctx)
     except Exception as e:
@@ -544,6 +556,19 @@ def wrongbook(request: Request, uid: int = 0):
                                     "points": [], "wrongs": []}}
 
 
+@app.post("/api/items/{item_id}/mastery")
+def mastery(request: Request, item_id: int, payload: dict):
+    u = need(request, "student")
+    if not u:
+        return JSONResponse({"ok": False, "error": "仅学生可自评"}, status_code=403)
+    value = payload.get("mastered")
+    if not isinstance(value, bool):
+        return JSONResponse({"ok": False, "error": "请选择复习状态"}, status_code=400)
+    if not db.mark_mastered(u["id"], item_id, value):
+        return JSONResponse({"ok": False, "error": "这道题暂不可标记，请刷新错题本"}, status_code=409)
+    return {"ok": True, "mastered": value}
+
+
 @app.get("/api/class")
 def my_class(request: Request):
     if not need(request, "teacher"):
@@ -595,7 +620,7 @@ async def item_similar(request: Request, item_id: int, payload: dict = None):
     try:
         got = grader.make_similar(it)
     except grader.GraderError as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=503)
+        return JSONResponse({"ok": False, "error": "暂时无法生成练习，请稍后再试"}, status_code=503)
     db.set_item_similar(item_id, json.dumps(got, ensure_ascii=False))
     return {"ok": True, "items": got, "cached": False}
 
@@ -608,23 +633,22 @@ def build_stats(task_id: int):
     for s in raw:
         if s["uid"] not in latest or s["attempt"] > latest[s["uid"]]["attempt"]:
             latest[s["uid"]] = s
-    subs = list(latest.values())
+    subs = [s for s in latest.values() if s["status"] == "ok" and s["verify"] != "pending"]
     buckets = {}
     type_all = {}          # 全班错因汇总：{错因: 次数}
     score_list = []
+    items = db._items_of([s["id"] for s in subs])
     for s in subs:
-        d = db.sub_detail(s["id"])
-        score_list.append(d["score"])
-        for it in d["items"]:
+        score_list.append(s["score"])
+        for it in items.get(s["id"], []):
             b = buckets.setdefault(
                 it["point"] or "综合",
-                {"point": it["point"] or "综合", "total": 0, "wrong": 0, "names": [], "types": {}},
+                {"point": it["point"] or "综合", "total": 0, "wrong": 0, "names": {}, "types": {}},
             )
             b["total"] += 1
             if not it["correct"]:
                 b["wrong"] += 1
-                if s["name"] not in b["names"]:
-                    b["names"].append(s["name"])
+                b["names"][s["uid"]] = s["name"]
                 t = it["error_type"] or "未作答"
                 b["types"][t] = b["types"].get(t, 0) + 1
                 type_all[t] = type_all.get(t, 0) + 1
@@ -638,7 +662,7 @@ def build_stats(task_id: int):
             "total": b["total"],
             "wrong": b["wrong"],
             "rate": round(b["wrong"] / b["total"] * 100, 1),
-            "names": b["names"],
+            "names": list(b["names"].values()),
             "error_type": main,
         })
     rows.sort(key=lambda r: (-r["rate"], -r["wrong"]))
@@ -659,6 +683,8 @@ def build_stats(task_id: int):
 
     return {
         "count": len(subs),
+        "pending": len(latest) - len(subs),
+        "pass_rate": round(100 * sum(sc >= 60 for sc in score_list) / len(subs), 1) if subs else None,
         "rows": rows[:5],
         "all_rows": rows,
         "avg": round(sum(score_list) / len(score_list), 1) if score_list else 0,
@@ -680,91 +706,70 @@ def stats(request: Request, task_id: int = 0):
 
 
 # ---------------- 讲评提纲 ----------------
-def render_handout(task, rows, st):
-    """把统计结果渲染成一页可打印的 HTML（老师端「导出讲评提纲」和 iframe 预览共用）。"""
+def render_handout(task, rows, st, named=False):
+    """投屏版默认匿名，教师备课版可附上需要跟进的学生。"""
+    esc = html.escape
     count = st["count"]
-    parts = [
-        "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'>",
-        "<title>讲评提纲</title><style>",
-        "body{font-family:'PingFang SC','Microsoft YaHei',sans-serif;max-width:760px;margin:32px auto;padding:0 16px;color:#1a1a1a}",
-        "h1{font-size:20px;margin:0 0 4px}",
-        ".sub{color:#777;font-size:12px;border-bottom:2px solid #c8102e;padding-bottom:8px;margin-bottom:16px}",
-        ".ov{border:1px solid #e6e6e6;border-left:3px solid #c8102e;border-radius:3px;padding:10px 14px;margin-bottom:16px;background:#fcf9f9}",
-        ".ov h2{font-size:13px;margin:0 0 6px;color:#c8102e}",
-        ".ov p{font-size:12.5px;margin:3px 0;line-height:1.7}",
-        ".bars{font-size:12px;color:#444;margin:4px 0 2px}",
-        ".q{border:1px solid #e6e6e6;border-radius:4px;padding:10px 12px;margin-bottom:10px;page-break-inside:avoid}",
-        ".q h3{font-size:14px;margin:0 0 4px}",
-        ".q .r{float:right;color:#c8102e;font-size:12px;font-weight:400}",
-        ".q p{font-size:12.5px;margin:3px 0;color:#333}",
-        ".q ol{margin:4px 0 0 18px;padding:0;font-size:12.5px}",
-        ".foot{margin-top:14px;padding-top:8px;border-top:1px dashed #ddd;color:#999;font-size:11px}",
-        "</style></head><body>",
-        f"<h1>课堂讲评提纲 · {html.escape(task['title'])}</h1>",
-        f"<div class='sub'>{html.escape(task['subject'] or '')}　样本 {count} 份　"
-        f"平均分 {st['avg']}　最高 {st['best']}　最低 {st['worst']}　错误率由高到低</div>",
+    mode = "教师备课 · 含姓名" if named else "课堂投屏 · 匿名"
+    parts = ["""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>知芽 · 课堂讲评</title><style>
+*{box-sizing:border-box}body{font:14px/1.65 "Microsoft YaHei",sans-serif;color:#193d32;max-width:780px;
+margin:0 auto;padding:24px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+header{border-bottom:2px solid #14825b;padding-bottom:12px}
+small,footer{color:#526e64;font-size:12px}h1{font-size:23px;margin:4px 0}h2{font-size:16px;margin:0 0 8px}
+section,article{break-inside:avoid;margin:16px 0;border:1px solid #cee3da;padding:14px 16px;border-radius:12px}
+p,ol{margin:5px 0}ol{padding-left:22px}b{color:#10734d}footer{border-top:1px solid #cee3da;padding-top:10px}
+.line{display:grid;grid-template-columns:58px 1fr 45px 52px;align-items:center;gap:8px;font-size:13px;text-align:right;margin:5px 0}
+.line span:first-child{text-align:left}.track{background:#edf5ef;border-radius:4px}
+i{display:block;border-top:10px solid #199566;border-radius:4px}.low i{border-color:#c67b22}
+@media(max-width:480px){body{padding:12px}section,article{padding:12px}.line{gap:4px}h1{font-size:19px}}
+@page{size:A4;margin:14mm}@media print{body{padding:0;font-size:12px}section,article{margin:10px 0;padding:10px 12px}
+h1{font-size:19px}h2{font-size:14px}i{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style></head><body>""",
+        f"<header><b>知芽　/　课堂讲评</b>　<small>{mode}</small>",
+        f"<h1>{esc(task['title'])}</h1><small>{esc(task['subject'] or '未分类')}　"
+        f"已定稿 {count} 人　待确认或复核中 {st['pending']} 人</small></header>",
     ]
-
-    # ---- 班级概况（比单个学生的评语更全面：分数分布、错因结构、教学建议）----
-    dist_txt = "　".join(f"{k} {v}人" for k, v in st["dist"].items() if v)
-    type_txt = "　".join(f"{t} {n}次" for t, n in st["types"][:4]) or "没有明显集中错因"
     if count:
-        if st["avg"] >= 85:
-            verdict = "整体掌握较好，多数学生能独立完成，个别题目需要补漏。"
-        elif st["avg"] >= 70:
-            verdict = "整体达到基本要求，但中后段学生存在明显短板，需要分层跟进。"
-        else:
-            verdict = "整体掌握不牢，多道基础题集中出错，建议先回讲再布置二次练习。"
+        parts.append(f"<section><h2>分数分布</h2><p>平均分 <b>{st['avg']}</b>　"
+                     f"最高 {st['best']}　最低 {st['worst']}　及格率 <b>{st['pass_rate']}%</b></p>")
+        for label, n in st["dist"].items():
+            pct = round(100 * n / count, 1)
+            style = "line low" if label == "60以下" else "line"
+            parts.append(f'<div class="{style}"><span>{esc(label)}</span>'
+                         f'<div class="track"><i style="width:{pct}%"></i></div>'
+                         f'<span>{n} 人</span><span>{pct:g}%</span></div>')
+        parts.append("</section>")
+    if rows:
+        causes = "　".join(f"{esc(t)} {n} 次" for t, n in st["types"][:4])
+        top = rows[0]
+        parts.append(f"<section><h2>讲评重点</h2><p>先讲「{esc(top['point'])}」，"
+                     f"共 {len(top['names'])} 人在这里出错。请同学先独立订正，再说出易错的一步。</p>"
+                     f"<p><b>主要错因</b>　{causes}</p></section>")
+    elif count:
+        parts.append("<p>已定稿的作业中没有错题。</p>")
     else:
-        verdict = "还没有可统计的作业。"
-
-    top = rows[0]["point"] if rows else ""
-    main_type = st["types"][0][0] if st["types"] else ""
-    advice = {
-        "概念混淆": "建议用对比表格把相近概念并列讲一遍，再让学生口头复述区别。",
-        "计算失误": "建议课前 3 分钟做限时口算/化简小练，强调验算习惯。",
-        "审题偏差": "建议讲评时先圈题干关键词，训练“读完再动笔”的审题流程。",
-        "步骤缺失": "建议用错例展示扣分点，要求按“已知—求解—结论”写全步骤。",
-        "未作答": "建议先排查是不会做还是没时间做，再决定补讲还是补练。",
-    }.get(main_type, "建议针对错得最多的题再做一次同类变式练习。")
-
-    parts.append("<div class='ov'><h2>班级概况</h2>")
-    parts.append(f"<p><b>分数分布</b>：{dist_txt or '—'}</p>")
-    parts.append(f"<p><b>错因结构</b>：{type_txt}</p>")
-    parts.append(f"<p><b>整体判断</b>：{html.escape(verdict)}</p>")
-    if top:
-        parts.append(f"<p><b>讲评重点</b>：优先讲「{html.escape(top)}」，本次错误最集中"
-                     f"（{rows[0]['rate']}%，{rows[0]['wrong']}/{rows[0]['total']} 人）。</p>")
-    parts.append(f"<p><b>教学建议</b>：{html.escape(advice)}</p>")
-    parts.append(f"<p><b>需要个别关注</b>："
-                 f"{html.escape('、'.join(dict.fromkeys(n for r in rows for n in r['names']))[:120]) or '暂无'}</p>")
-    parts.append("</div>")
-
-    if not rows:
-        parts.append("<p>本次作业整体掌握较好，没有明显共性错题。</p>")
+        parts.append("<p>还没有已定稿的作业。请在批改和复核完成后再导出。</p>")
     for i, r in enumerate(rows, 1):
-        parts.append("<div class='q'>")
-        parts.append(
-            f"<h3>{i}. {html.escape(r['point'])} "
-            f"<span class='r'>错误率 {r['rate']}%（{r['wrong']}/{r['total']} 人）</span></h3>"
-        )
-        parts.append(
-            f"<p>主要错因：{html.escape(r['error_type'])}　涉及：{html.escape('、'.join(r['names'])[:80])}</p>"
-        )
-        parts.append(f"<p>教学提示：{html.escape(r['tip'])}</p>")
+        parts.append(f"<article><h2>{i:02}　{esc(r['point'])}</h2>"
+                     f"<p>错误率 <b>{r['rate']}%</b>（{r['wrong']}/{r['total']} 题次）"
+                     f"　{len(r['names'])} 人出错　{esc(r['error_type'])}</p>")
+        if named:
+            parts.append(f"<p><b>跟进学生</b>　{esc('、'.join(r['names']))}</p>")
+        parts.append(f"<p><b>教学提示</b>　{esc(r['tip'])}</p>")
         if r["variants"]:
-            parts.append("<p><b>讲评变式题</b></p><ol>")
-            for v in r["variants"]:
-                parts.append(f"<li>{html.escape(v)}</li>")
+            parts.append("<b>当堂练习</b><ol>")
+            parts.extend(f"<li>{esc(v)}</li>" for v in r["variants"])
             parts.append("</ol>")
-        parts.append("</div>")
-    parts.append("<div class='foot'>仅统计已批改完成的作业，照片不清晰的作业不计入</div>")
-    parts.append("</body></html>")
+        parts.append("</article>")
+    parts.append("<footer>每人取最近一次有成绩的提交，仅统计已定稿的作业。"
+                 "按考点错误率列出前五项，同一人可有多道题。</footer></body></html>")
     return "".join(parts)
 
 
 @app.get("/api/handout")
-def handout(request: Request, task_id: int = 0, force: int = 0):
+def handout(request: Request, task_id: int = 0, force: int = 0, named: bool = False):
     if not need(request, "teacher"):
         return HTMLResponse("<p>无权限</p>", status_code=403)
     task = db.task_by_id(task_id) if task_id else db.active_task()
@@ -772,15 +777,19 @@ def handout(request: Request, task_id: int = 0, force: int = 0):
         return HTMLResponse("<p>还没有作业</p>", status_code=400)
 
     st = build_stats(task["id"])
-    cached, cached_n = db.get_handout(task["id"])
-    # 「班级概况」是后加的板块，老缓存里没有这一块，命中老缓存就重新生成
-    if cached and not force and cached_n == st["count"] and "班级概况" in cached:
-        return HTMLResponse(cached)
-
-    rows = grader.make_handout(st["rows"])
-    out = render_handout(task, rows, st)
-    db.set_handout(task["id"], out, st["count"])
-    return HTMLResponse(out)
+    # 只缓存教学内容，不存名单或页面。旧版 HTML 自动失效，分数、姓名总是实时渲染。
+    prompts = [{k: r[k] for k in ("point", "rate", "wrong", "total", "error_type")} for r in st["rows"]]
+    cached = task.get("handout_html") or ""
+    try:
+        saved = json.loads(cached) if cached.startswith("{") else {}
+    except ValueError:
+        saved = {}
+    if force or saved.get("prompts") != prompts:
+        material = grader.make_handout(prompts)
+        saved = {"prompts": prompts, "material": material}
+        db.set_handout(task["id"], json.dumps(saved, ensure_ascii=False), st["count"])
+    rows = [{**m, **r} for r, m in zip(st["rows"], saved["material"])]
+    return HTMLResponse(render_handout(task, rows, st, named))
 
 
 if __name__ == "__main__":

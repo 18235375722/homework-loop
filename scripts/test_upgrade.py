@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """本轮改造的自检：判题合成规则、置信度阈值、评语编辑接口、抽签用名单。
-在数据库副本上跑，不碰真实数据。
+在临时数据库上跑，不碰真实数据。
 """
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -12,15 +11,22 @@ sys.path.insert(0, str(ROOT))
 
 from server import db  # noqa: E402
 
-# 先把数据层指向副本，再导入 app（app 导入时会 init 建表）
-tmpdir = Path(tempfile.mkdtemp(prefix="hl-test-"))
-shutil.copy(ROOT / "server" / "data" / "app.db", tmpdir / "app.db")
+# 先把数据层指向临时目录，再导入 app（app 导入时会 init 建表）
+tmp = tempfile.TemporaryDirectory(prefix="hl-test-")
+tmpdir = Path(tmp.name)
 db.DB_PATH = tmpdir / "app.db"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
 from server import app as appmod  # noqa: E402,触发 db.init()
 from server import grader  # noqa: E402
+
+db.add_user("student", "01", "示例同学", "test001")
+uid = db.students()[0]["id"]
+tid = db.add_task("示例小测", "数学", "", "", "")
+sid = db.add_sub(tid, uid, "01", "示例同学", "", 100, "")
+db.add_items(sid, [{"no": "1", "point": "函数", "correct": False, "confidence": .9}])
+db.set_sub_result(sid, "ok", 0, "", "请订正")
 
 ok = []
 bad = []

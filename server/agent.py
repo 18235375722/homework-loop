@@ -661,7 +661,7 @@ def run_stream(role, uid, name, messages, model_key=DEFAULT_MODEL):
     key = model_key if model_key in MODELS else DEFAULT_MODEL
     m = MODELS[key]
     if not m["vision"] and _has_image(messages):
-        yield {"type": "error", "text": f"{m['label']} 是纯文本模型，看不了图片。换成带图片能力的模型再发。"}
+        yield {"type": "error", "text": "请切换到「能看图」分组后再发送图片。"}
         yield {"type": "done", "tools": [], "model": m["label"]}
         return
 
