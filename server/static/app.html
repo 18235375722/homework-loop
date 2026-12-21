@@ -443,6 +443,7 @@ progress::-webkit-progress-bar{background:#deede5}progress::-webkit-progress-val
 <div id="toast"></div>
 
 <script src="/studio.js"></script>
+<script src="/retention.js"></script>
 <script>
 /* ================= 基础 ================= */
 const app = document.getElementById('app');
@@ -1223,6 +1224,7 @@ function teacherView(){
 
 async function setTab(t){
   S.tab=t;
+  if(t==='recall')S.recalls=null;
   if(['studio','quality','week'].includes(t) && Date.now()-(S.deskAt||0)>20000 && S.desk)clearDesk();
   if(t==='class')return reloadClass();
   if(t==='students'){

@@ -107,6 +107,22 @@ CREATE TABLE IF NOT EXISTS practices(
 CREATE TABLE IF NOT EXISTS practice_reviews(
  id INTEGER PRIMARY KEY, practice INTEGER, actor INTEGER, previous INTEGER, verdict INTEGER, at TEXT
 );
+CREATE TABLE IF NOT EXISTS lesson_plans(
+ lesson INTEGER PRIMARY KEY, example TEXT NOT NULL, planned TEXT NOT NULL, taught TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS practice_signals(
+ practice INTEGER PRIMARY KEY, confidence TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS warmups(
+ id INTEGER PRIMARY KEY, lesson INTEGER NOT NULL, q TEXT NOT NULL, a TEXT NOT NULL,
+ tip TEXT NOT NULL, due TEXT NOT NULL, created TEXT NOT NULL, parent INTEGER UNIQUE
+);
+CREATE INDEX IF NOT EXISTS warmup_lesson ON warmups(lesson,id);
+CREATE TABLE IF NOT EXISTS invitations(
+ lesson INTEGER, uid INTEGER, step INTEGER, warmup INTEGER NOT NULL,
+ PRIMARY KEY(lesson,uid,step)
+);
+CREATE INDEX IF NOT EXISTS invitation_warmup ON invitations(warmup);
 CREATE INDEX IF NOT EXISTS practice_review_idx ON practice_reviews(practice);
 CREATE UNIQUE INDEX IF NOT EXISTS practice_round ON practices(lesson,uid,step);
 CREATE INDEX IF NOT EXISTS idx_items_sub ON items(sub_id);
@@ -164,6 +180,7 @@ def init():
     c.executescript(SCHEMA)
     # 初始教师保留管理权限。原有学生、作业和会话默认都属于原班级。
     for table, columns in {
+        "items":{"stem":"TEXT NOT NULL DEFAULT ''"},
         "users":{"class_id":"INTEGER NOT NULL DEFAULT 1","teaches":"TEXT NOT NULL DEFAULT ''"},
         "sessions":{"selected_class":"INTEGER NOT NULL DEFAULT 1","selected_subject":"TEXT NOT NULL DEFAULT ''"},
         "tasks":{"class_id":"INTEGER NOT NULL DEFAULT 1","paper":"TEXT NOT NULL DEFAULT ''"},
@@ -495,11 +512,11 @@ def _record_items(c, sid, items, stage):
     for i, it in enumerate(items, 1):
         cur = c.execute(
             "INSERT INTO items(sub_id,seq,no,point,answer,correct_answer,correct,error_type,conf,analysis,"
-            "need_review,disagree,reason,math_check) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "need_review,disagree,reason,math_check,stem) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (sid, i, str(it.get("no", i)), it.get("point", ""), it.get("answer", ""),
              it.get("correct_answer", ""), int(bool(it.get("correct"))), it.get("error_type", ""),
              float(it.get("confidence", 1) or 0), it.get("analysis", ""), int(bool(it.get("need_review"))),
-             int(bool(it.get("disagree"))), it.get("reason", ""), it.get("math_check", "")),
+             int(bool(it.get("disagree"))), it.get("reason", ""), it.get("math_check", ""), it.get("stem","")),
         )
         _event(c, sid, cur.lastrowid, stage, bool(it.get("correct")), it.get("confidence"),
                it.get("reason", ""), automatic=stage=="单次判读" and not it.get("need_review") and it.get("confidence",0)>=REVIEW_CONF)

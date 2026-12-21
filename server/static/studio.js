@@ -1,6 +1,6 @@
 /* 讲评工作台。使用主页面的登录态与 API，不缓存学生信息到浏览器。 */
-const views = [['studio','讲评台'],['all','提交'],['todo','待处理'],['students','学生'],['quality','批改质量'],['week','教学周报']];
-const levels=['基础','巩固','挑战','第三天复测','第七天复测'];
+const views = [['studio','讲评台'],['recall','抗遗忘'],['all','提交'],['todo','待处理'],['students','学生'],['quality','批改质量'],['week','教学周报']];
+const levels=['基础','巩固','挑战','第一次复测','第二次复测'];
 const stages=['当堂练习','第一次复测','第二次复测'];
 const postJSON=(path,data)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
 const rate=n=>n==null?'—':n+'%';
@@ -15,6 +15,7 @@ function teacherNav(){
   return `<nav class="deskNav" aria-label="教师工作区">${views.map(([key,title])=>`<button class="${S.tab===key?'selected':''}" onclick="setTab('${key}')">${title}${key==='todo'&&n?' '+n:''}</button>`).join('')}</nav>`;
 }
 function lessonPanel(){
+  if(S.tab==='recall')return recallHome();
   if (!S.desk) {
     if (!S.deskError) setTimeout(loadDesk,0);
     return `<div class="card empty">${S.deskError?'读取失败 <button class="btn" onclick="loadDesk()">重试</button>':'正在整理教学记录…'}</div>`;
@@ -27,8 +28,8 @@ function lessonPanel(){
     <section class="feature">
       <div class="field-label"><i></i> ${p?.wrong?'建议优先讲评':'今日讲评'}</div>
       <h2>${p?.wrong?esc(p.point):p?'本次定稿题目全部答对':'从一份作业开始'}</h2>
-      <p>${p?.wrong?`${p.affected} 人在此出错，主要错因是${esc(p.cause)}。<br>用一次分层练习，看看哪些同学还需要帮助。`:p?'可以选择考点，布置一道拓展练习。':'老师可直接拍摄纸质作业，批量匹配学生。<br>作业定稿后，这里会推荐需要讲解的考点。'}</p>
-      <div class="row"><button class="btn" onclick="${p?'compose(0)':S.tid?'openBatch()':'openTaskModal()'}">${p?'生成讲评课':S.tid?'开始收卷':'新建作业'} ${icon('arrow')}</button>
+      <p>${p?.wrong?`${p.affected} 人在此出错，主要错因是${esc(p.cause)}。<br>从匿名错题备课，发分层练习，跟进两轮复测。`:p?'可以选择考点，布置一道拓展练习。':'老师可直接拍摄纸质作业，批量匹配学生。<br>作业定稿后，这里会推荐需要讲解的考点。'}</p>
+      <div class="row"><button class="btn" onclick="${p?'compose(0)':S.tid?'openBatch()':'openTaskModal()'}">${p?'备课与生成 PPT':S.tid?'开始收卷':'新建作业'} ${icon('arrow')}</button>
       ${p?'<button class="glass" onclick="openPrint()">讲评提纲</button>':''}</div>
       <div class="orbit" style="--sweep:${(p?.rate||0)*3.6}deg">${p?`<b>${p.rate}%</b><small>考点错误率</small>`:icon('seed')}</div>
     </section>
@@ -38,9 +39,10 @@ function lessonPanel(){
       <button onclick="setTab('todo')"><span>待核定题目</span><b class="amber">${q.pending} 题 ›</b></button>
       <button onclick="setTab('quality')"><span>${todo?'处理中 · 含排队':'抽检一致率'}</span><b>${todo?todo+' 份':rate(q.agreement)} ›</b></button>
     </section></div>
+    <button class="reviewLink" onclick="setTab('recall')"><span>${icon('seed')} 抗遗忘 · 下一课的前 3 分钟</span><span>查看授课和复习进度 ›</span></button>
     ${d.example&&S.state.task?.paper?`<button class="reviewLink" onclick="openLesson(${d.example.id},true)"><span>${icon('seed')} 同组纠错追踪 · ${esc(d.example.point)}</span><span>查看三轮模拟结果 →</span></button>`:''}
     ${d.lessons.length?`<section class="card lessons"><div class="row"><h3>讲评与复测</h3><span class="muted">可直接登记纸笔结果</span></div>
-    ${d.lessons.map(l=>`<button class="lessonRow" onclick="openLesson(${l.id})"><span><b>${esc(l.point)}</b><small>${esc(l.published)}</small></span><progress value="${l.done}" max="${l.n}"></progress><span>当堂 ${l.done}/${l.n}　›</span></button>`).join('')}</section>`:''}
+    ${d.lessons.map(l=>`<button class="lessonRow" onclick="openLesson(${l.id})"><span><b>${esc(l.point)}</b><small>${l.taught?'已开课 '+esc(l.taught):'待上课 '+esc(l.planned)}</small></span><progress value="${l.done}" max="${l.n}"></progress><span>${l.taught?"当堂 "+l.done+"/"+l.n:"下载课件"}　›</span></button>`).join('')}</section>`:''}
     ${heatView(d)}`;
 }
 async function loadDesk(){
@@ -114,7 +116,7 @@ function weekView(w){
     <h3>本周教学观察</h3><p>${w.subjects.map(([k,n])=>esc(k)+' '+n+' 份').join('　')||'暂无定稿数据'}</p>
     <p>教师核定 ${w.reviewed} 题次，收到练习和复测 ${w.attempts} 份，其中答对 ${w.hits} 份。</p>
     <h3>易错考点</h3>${w.weak.map(([p,n])=>`<div class="band"><span>${esc(p)}</span><progress max="${w.weak[0][1]}" value="${n}"></progress><b>${n} 次</b></div>`).join('')||'<p>暂无错题记录</p>'}
-    <div class="advice"><b>下一步教学建议</b><p>${w.weak.length?'优先回讲「'+esc(w.weak[0][0])+'」，从典型错因切入。安排当堂练习，再对照第 3 天和第 7 天的复测结果，跟进仍有困难的学生。':'可安排一次小测，收集下一轮教学反馈。'}</p></div></section>`;
+    <div class="advice"><b>下一步教学建议</b><p>${w.weak.length?'优先回讲「'+esc(w.weak[0][0])+'」，从典型错因切入。安排当堂练习，再对照两轮复测结果，跟进仍有困难的学生。':'可安排一次小测，收集下一轮教学反馈。'}</p></div></section>`;
 }
 function panel(title,body,kind='desk'){
   $('modal').dataset.kind=kind;
@@ -233,31 +235,47 @@ async function sendSheets(){
   toast('已收卷 '+n+' 份，未提交的照片可单独重试');await refreshState(tid);
 }
 
-function compose(idx){
-  const d=S.desk,p=d.points[idx],tid=S.tid;
+async function compose(idx){
+  const session=S,d=S.desk,p=d.points[idx],tid=S.tid;
   const tiers=[0,0,0];
   for(const s of d.people){
     const c=s.cells[p.point];if(c)tiers[!c.wrong?2:c.wrong*2>=c.total?0:1]++;
   }
-  panel('备课 · '+p.point,`<div class="composeInfo"><b>${p.affected} 人出错 · ${esc(p.cause)}</b>
-    <p>错一半及以上分到基础，少于一半分到巩固，全对分到挑战。未涉及此考点的学生不分配。</p>
-    <button id="suggest" class="btn red">生成分层练习</button></div>
-    <form id="draft"><label class="f"><span>讲评思路 · 确认无个人信息后再发布</span>
-    <textarea name="guide" maxlength="500" required>先请同学说出「${esc(p.point)}」的关键条件，再示范如何避免${esc(p.cause==='暂无'?'常见错误':p.cause)}。</textarea></label>
-    ${levels.map((name,i)=>`<div class="draftCard"><b>${name} ${i<3?'· '+tiers[i]+' 人':'· 同组复测'}</b>
-      <input type="text" name="q${i}" maxlength="300" aria-label="${name}题干" required placeholder="可手写，或点击上方生成">
+  panel('备课 · '+p.point,'<div class="empty" id="preparing">正在挑选典型错题…</div>');
+  const placeholder=$('preparing'),url='/api/studio/'+tid+'/lesson';
+  let x;
+  try{x=(await postJSON(url,{point:p.point,inspect:true})).example}
+  catch(e){if(placeholder.isConnected){closeModal();toast(e.message)}return}
+  if(S!==session||!placeholder.isConnected)return;
+  panel('备课 · '+p.point,`<div class="composeInfo"><b>${p.affected} 人在本考点出错 · ${esc(p.cause)}</b>
+    <p>先核对匿名例题，生成解法和五道新题。保存后可下载授课 PPT、投屏或打印。确认开课时才给学生发题。</p>
+    <button id="suggest" class="btn red">生成解法与五道练习</button></div>
+    <form id="draft">
+    <h3>01　从本班作答出发</h3>
+    <p class="muted">${x.number?'第 '+esc(x.number)+' 题有 '+x.count+' 人出错。':'请补充一道代表性例题。'}仅自动带入多人重复的误答。请核对题干、答案，去除姓名等个人信息。</p>
+    <label class="f">投屏例题<textarea maxlength="300" name="stem" required placeholder="原卷没有可用题干，请在此补充">${esc(x.stem||'')}</textarea></label>
+    <div class="draftCard"><label>匿名误答（选填）<input name="wrong" maxlength="100" value="${esc(x.wrong||'')}"></label>
+    <label>正确答案<input name="answer" required maxlength="100" value="${esc(x.answer||'')}"></label></div>
+    <h3>02　讲清关键步骤</h3>
+    <label class="f">课件讲解与验证方法<textarea name="guide" maxlength="500" required placeholder="写明解题过程，也可点击上方按钮生成"></textarea></label>
+    <h3>03　当堂练习与复习</h3>
+    <p class="muted">错一半及以上练基础，少于一半练巩固，全对做挑战。后两题仅在到期时发放。两次间隔通常为 3 天和 4 天，答错缩到 1 天，没把握但答对缩到 2 天。</p>
+    ${levels.map((name,i)=>`<div class="draftCard"><b>${name} ${i<3?'· '+tiers[i]+' 人':'· 不放进课件'}</b>
+      <input type="text" name="q${i}" maxlength="300" aria-label="${name}题干" required placeholder="填写题干，或点击上方生成">
       <input type="text" name="a${i}" maxlength="100" aria-label="${name}答案" required placeholder="唯一短答案"></div>`).join('')}
-    <p class="muted">请检查题目、答案与分层。发布后学生可以在电脑端作答，老师也可以打印并登记结果。</p>
-    <button class="btn red block">确认并发布讲评课</button></form>`,'compose');
+    <label class="f">计划授课日期<input type="date" name="planned" value="${d.today}" required></label>
+    <button class="btn red block">保存备课，生成授课 PPT</button></form>`,'compose');
   const f=$('draft'),gen=$('suggest');
+  const source=()=>Object.fromEntries(['stem','answer','wrong'].map(k=>[k,f.elements[k].value.trim()]));
   gen.onclick=async()=>{
-    if(Array.from(f.elements).some(i=>/^[qa]\d$/.test(i.name)&&i.value)&&!confirm('用新题替换当前草稿？'))return;
-    gen.disabled=true;gen.textContent='正在准备五道题…';
+    if(Array.from(f.elements).some(i=>/^[qa]\d$/.test(i.name)&&i.value)&&!confirm('替换当前解法和练习？'))return;
+    gen.disabled=true;gen.textContent='正在准备讲解与五道题…';
     try{
-      const j=await postJSON('/api/studio/'+tid+'/lesson',{point:p.point,draft:true});
+      const j=await postJSON(url,{point:p.point,draft:true,example:source()});
       if(!f.isConnected)return;
       f.elements.guide.value=j.guide;
       j.cards.forEach((card,i)=>{f.elements['q'+i].value=card.q;f.elements['a'+i].value=card.a});
+      toast('请核对解法和答案，再保存备课');
     }catch(e){toast(e.message)}
     finally{gen.disabled=false;gen.textContent='重新生成'}
   };
@@ -265,8 +283,8 @@ function compose(idx){
     e.preventDefault();if(gen.disabled||f.busy)return;
     const vals=Object.fromEntries(new FormData(f));f.busy=true;
     try{
-      const data=await postJSON('/api/studio/'+tid+'/lesson',{point:p.point,guide:vals.guide,cards:levels.map((_,i)=>({q:vals['q'+i],a:vals['a'+i]}))});
-      clearDesk();render();if(f.isConnected)openLesson(data.id);
+      const data=await postJSON(url,{point:p.point,prepare:true,example:source(),planned:vals.planned,guide:vals.guide,cards:levels.map((_,i)=>({q:vals['q'+i],a:vals['a'+i]}))});
+      if(S===session&&f.isConnected)updateLessons(data.id);
     }catch(err){toast(err.message)}finally{f.busy=false}
   };
 }
@@ -282,7 +300,7 @@ async function reviewPractice(id,correct){
   const lid=lesson.id;
   try{
     await postJSON('/api/lesson/'+lid+'/review',{id,correct});
-    await openLesson(lid);loadDesk();
+    updateLessons(lid);
   }catch(e){toast(e.message)}
 }
 function matched(l,step){
@@ -301,43 +319,47 @@ async function openLesson(id,showChart=false){
     if(session!==S||!placeholder.isConnected)return;
     lesson=l;
     const today=l.today;
-    const due=l.people.filter(p=>p.step<3&&p.due<=today);
-    panel(l.point+' · 讲评课',`<div class="row">
-      <button class="btn red" onclick="project(0)">匿名投屏</button>
-      <button class="btn" onclick="printLesson()">打印练习</button>
-      <button class="btn" onclick="openLesson(${id})">刷新结果</button></div>
+    const due=l.people.filter(p=>l.taught&&(p.step<3||p.warmup)&&p.due<=today);
+    panel(l.point+' · 讲评课',`${lessonHeader(l)}<div class="row">
+      <button class="btn" onclick="printLesson()">${l.taught?'打印到期练习':'打印当堂练习'}</button>
+      <button class="btn" onclick="project(4)">匿名追踪图</button>
+      <button class="btn" onclick="openLesson(${id})">刷新结果</button>
+      ${due.length?'<button class="btn" onclick="document.getElementById(\'paperForm\').scrollIntoView()">登记纸笔结果</button>':''}</div>
+      ${recovery(l)}
       <p>${esc(l.guide)}</p>
       <details><summary>查看分层与复测题目</summary>${l.cards.map((c,i)=>`<div class="advice"><b>${levels[i]}</b>　${esc(c.q)}<p>参考答案　${esc(c.a)}</p></div>`).join('')}</details>
-      <div class="rounds">${stages.map((name,i)=>{
+      <div ${l.taught?'':'style="display:none"'}><div class="rounds">${stages.map((name,i)=>{
         const r=matched(l,i);
         return `<div><small>${name} · 答对 / 已交</small><b>${r.hits} / ${r.n}</b>原错学生答对 ${r.corrected}/${r.affected}</div>`;
       }).join('')}</div>
       <p class="muted">原错学生指发布时该考点有错题、且本轮已作答的人。各轮题目不同，数据用于跟进。</p>
       ${followUp(l,due)}
       <details class="practiceReview"><summary>核对每人作答与改判</summary>
-        ${l.people.map(s=>s.history.map(h=>`<div class="lessonRow"><span>${esc(s.name)} · ${esc(s.no)}<small>${stages[h.step]} · ${h.via} ${h.reviewed?'· 已改判':''}</small></span>
-          <span>${h.via==='纸笔'?'请核对纸质原卷':esc(h.response)}<small>参考　${esc(l.cards[h.level].a)}</small></span>
+        ${l.people.map(s=>s.history.map(h=>`<div class="lessonRow"><span>${esc(s.name)} · ${esc(s.no)}<small>${stages[h.step]||(cardFor(l,s,h).parent?'延时验证':'课前回练')} · ${h.via} ${signalNames[h.confidence]||''} ${h.reviewed?'· 已改判':''}</small></span>
+          <span>${h.via==='纸笔'?'请核对纸质原卷':esc(h.response)}<small>参考　${esc(cardFor(l,s,h).a)}</small></span>
           <button class="btn sm" onclick="reviewPractice(${h.id},${!h.correct})">${h.correct?'对 → 改错':'错 → 改对'}</button></div>`).join('')).join('')||'<p>尚未收到作答</p>'}
       </details>
       <form id="paperForm"><div class="row"><h3>纸笔登记 · 今日可录 ${due.length} 人</h3><div class="spacer"></div>
         ${due.length?'<button class="btn red">保存登记</button>':''}</div>
-      ${l.people.map(s=>`<div class="lessonRow"><span><b>${esc(s.name)} · ${esc(s.no)}</b>
+      ${[...due,...l.people.filter(s=>!due.includes(s))].map(s=>`<div class="lessonRow"><span><b>${esc(s.name)} · ${esc(s.no)}</b>
         <small>${levels[s.level]} · 原答对 ${s.original}/${s.total}</small></span>
-        <span>${s.history.map(h=>`<span class="tag ${h.correct?'green':'warn'}" title="${h.at} ${h.via}">${h.correct?'对':'错'}</span>`).join(' ')}</span>
-        ${due.includes(s)?`<label>${s.step?stages[s.step]:levels[s.level]} <select name="u${s.uid}"><option value="">未录</option><option value="1">答对</option><option value="0">答错</option></select></label>`:`<span>${s.step===3?(s.history[2].correct?'复测通过':'建议再练'):s.due+' 复测'}</span>`}</div>`).join('')}</form>`,'lesson');
+        <span>${s.history.map(h=>`<span class="tag ${h.correct?'green':'warn'}" title="${esc(h.at)} ${esc(h.via)}">${h.correct?'对':'错'}</span>`).join(' ')}</span>
+        ${due.includes(s)?`<label>${s.step?(stages[s.step]||(s.delayed?'验证':'回练')):levels[s.level]} <select name="u${s.uid}"><option value="">未录</option><option value="1">答对</option><option value="0">答错</option><option value="1:guess">没把握却答对</option><option value="0:sure">有把握却答错</option></select></label>`:`<span>${s.step>=3&&!s.warmup?s.signal:s.due+' 复测'}</span>`}</div>`).join('')}</form></div>`,'lesson');
     if(showChart)project(4);
     $('paperForm').onsubmit=async e=>{
       e.preventDefault();const form=new FormData(e.target);
-      const rows=due.filter(s=>form.get('u'+s.uid)).map(s=>({uid:s.uid,step:s.step,correct:form.get('u'+s.uid)==='1'}));
+      const rows=due.filter(s=>form.get('u'+s.uid)).map(s=>({uid:s.uid,step:s.step,correct:form.get('u'+s.uid).startsWith('1'),confidence:form.get('u'+s.uid).split(':')[1]||''}));
       if(!rows.length)return toast('请至少登记一位学生');
-      try{await postJSON('/api/lesson/'+id+'/paper',{rows});openLesson(id);loadDesk()}catch(err){toast(err.message)}
+      try{await postJSON('/api/lesson/'+id+'/paper',{rows});updateLessons(id)}catch(err){toast(err.message)}
     };
-  }catch(e){if(placeholder.isConnected){closeModal();toast(e.message)}}
+  }catch(e){if(session===S&&$('mask').classList.contains('on')){closeModal();toast(e.message)}}
 }
 function printLesson(){
+  const l=lesson,rows=l.people.filter(s=>!l.taught||((s.step<3||s.warmup)&&s.due<=l.today));
+  if(!rows.length)return toast('暂无到期的练习');
   const box=document.createElement('div');box.id='lessonPrint';
-  box.innerHTML=lesson.cards.map((c,i)=>`<section><h2>知芽 · ${esc(lesson.point)}　${levels[i]}</h2>
-    <p>姓名 __________　日期 __________</p><p>${esc(c.q)}</p><div>作答</div></section>`).join('');
+  box.innerHTML=rows.map(s=>`<section><h2>${esc(l.point)}　${s.step?(stages[s.step]||(s.delayed?'验证':'回练')):'当堂练习'}</h2>
+    <p>学号 ${esc(s.no)}　日期 __________</p><p>${esc(cardFor(l,s).q)}</p><div>作答</div><p>□ 有把握　□ 一般　□ 没把握</p></section>`).join('');
   document.body.appendChild(box);window.print();box.remove();
 }
 function growthChart(l){
@@ -387,25 +409,27 @@ async function loadGrowth(){
 }
 function growthView(){
   const rows=S.growth||[];
-  return `<div class="wrap slim">${studentTabs()}<div class="card hero"><div class="eyebrow">${icon('seed')} 新芽成长计划</div>
-    <h3>今天有 ${rows.filter(x=>x.q).length} 道练习</h3><p>当堂练习 · 3 天后复测 · 再隔 4 天回顾。也可以在纸上完成，由老师登记。</p>
+  return `<div class="wrap slim">${studentTabs()}<div class="card hero"><div class="eyebrow">${icon('seed')} 我的复习</div>
+    <h3>今天有 ${rows.filter(x=>x.q).length} 道练习</h3><p>先独立作答，再标记把握程度。教师也可以登记纸笔作答。没把握时，系统会为新课提前安排复习。</p>
     <button class="btn sm" onclick="loadGrowth()">刷新任务</button></div>
-    ${rows.map(r=>`<div class="card"><div class="row"><h3>${esc(r.point)}</h3><span class="tag green">${r.step===3?(r.history[2].correct?'复测通过':'再练一次更稳'):stages[r.step]}</span></div>
-      <p class="muted">${esc(r.title)} · ${levels[r.level]}</p><p>${esc(r.guide)}</p>
-      <div class="rounds">${stages.map((name,i)=>`<div>${name}<b>${r.history[i]?(r.history[i].correct?'✓':'待巩固'):'—'}</b></div>`).join('')}</div>
-      ${r.q?`<p><b>${esc(r.q)}</b></p><form class="row" onsubmit="answerGrowth(event,${r.lesson},${r.step})">
-      <input type="text" required maxlength="100" name="answer" placeholder="填写简短答案" aria-label="复测答案"><button class="btn red">提交本轮答案</button></form>`:r.step<3?`<p>下次复测　${r.due}</p>`:''}</div>`).join('')||`<div class="card empty">${S.growth?'还没有老师发布的练习':'读取中…'}</div>`}</div>`;
+    ${rows.map(r=>`<div class="card"><div class="row"><h3>${esc(r.point)}</h3><span class="tag green">${r.pending?(stages[r.step]||(r.delayed?'延时验证':'课前回练')):esc(r.signal)}</span></div>
+      <p class="muted">${esc(r.title)} · ${levels[r.level]}</p>
+      <div>${trail(r.history)}</div>
+      ${r.q?`<p><b>${esc(r.q)}</b></p><form class="growthForm" onsubmit="answerGrowth(event,${r.lesson},${r.step})">
+      <input type="text" required maxlength="100" name="answer" placeholder="填写简短答案" aria-label="作答">
+      <select name="confidence" required aria-label="把握程度"><option value="">有多大把握？</option><option value="sure">有把握</option><option value="normal">一般</option><option value="guess">没把握</option></select>
+      <button class="btn red">提交本轮答案</button></form>`:r.pending?`<p>下次复习　${r.due}</p>`:`<p>${esc(r.guide||'')}</p><p>${r.history.at(-1)?.correct?'试着向同学解释你的方法。':'对照方法订正，留意老师安排的回练。'}</p>`}</div>`).join('')||`<div class="card empty">${S.growth?'还没有老师发布的练习':'读取中…'}</div>`}</div>`;
 }
 async function answerGrowth(e,id,step){
-  e.preventDefault();const f=e.target;
+  e.preventDefault();const f=e.target;if(f.busy)return;f.busy=true;
   try{
-    const j=await postJSON('/api/growth/'+id,{step,answer:f.elements.answer.value});
+    const j=await postJSON('/api/growth/'+id,{step,answer:f.elements.answer.value,confidence:f.elements.confidence.value});
     if(!f.isConnected)return;
-    panel(j.correct?'本轮答对了':'请对照答案再想一想',`<p>参考答案　${esc(j.answer)}</p><p>短答案按文字或数学等价判定。如有疑问，请老师核对。</p>`);
+    panel(j.correct?'本轮答对了':'请对照答案再想一想',`<p>参考答案　${esc(j.answer)}</p>
+    <p>${esc(j.tip||'')}</p>${j.due?`<b>下次复习　${j.due}</b>`:''}<p>短答案按文字或数学等价判定。如有疑问，请老师核对。</p>`);
     loadGrowth();
-  }catch(err){toast(err.message)}
+  }catch(err){toast(err.message)}finally{f.busy=false}
 }
-
 function roomBar(){
   const v=S.state.view;
   if(!v)return '';

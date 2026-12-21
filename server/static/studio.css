@@ -251,3 +251,46 @@ body:has(#rollBoard)>*:not(#rollBoard){visibility:hidden}
 @media print{
  .wq,.stu-grid .stu,.sheet,.lessonRow,table.t:not(.fixable) tbody tr:not(.ana){content-visibility:visible}
 }
+/* 教学进度与课前回练 */
+.recallCover{display:flex;gap:28px;align-items:center;justify-content:space-between;padding:28px 32px;color:#fff;border-radius:20px;background:radial-gradient(ellipse at 95% 0%,#378667,transparent 60%),#0b493c}
+.recallCover h2{font-size:clamp(22px,3vw,32px);line-height:1.35;margin:10px 0;color:#fff}
+.recallCover p{color:#ddf2e7;line-height:1.8;margin:10px 0 18px;max-width:650px}
+.recallCover .btn{background:#d6f3ac;color:#114938}
+.recallCount{flex:none;text-align:center;color:#caf5de;font-size:14px;padding:0 4%}
+.recallCount strong{display:block;font-size:50px;color:#e1ffb6}
+.recallCount small{font-size:21px;color:#d2ebdf}
+.recallFilters,.growthForm,.courseLine{display:grid;gap:12px;align-items:center}
+.recallFilters{grid-template-columns:1.5fr 1fr;max-width:610px;margin:12px 0}
+.growthForm{grid-template-columns:1.4fr 1fr auto}
+.courseLine{cursor:pointer;font:inherit;color:var(--ink);background:transparent;grid-template-columns:1fr 1fr .7fr;text-align:left;width:100%;border:0;border-top:1px solid var(--line);padding:16px 6px}
+.courseLine>*:last-child{text-align:right;color:#076b4e}
+.courseLine progress{width:100%;height:10px;accent-color:#118164}
+.courseLine:hover{background:#f4faf5}
+.courseLine small,.lessonLead small,.pathRow small{display:block;color:var(--ink2);font-size:13px;line-height:1.7}
+.courseLine>* , .recallFilters select,.growthForm>*{min-width:0;max-width:100%}
+.trace{display:inline-block;font-size:12px;border-radius:6px;padding:4px 7px;margin:4px 4px 4px 0;background:#fcebdd;color:#914114}
+.trace.hit{color:#086243;background:#e2f5e8}
+.lessonLead,.recovery{background:#eff7f2;padding:18px;border-radius:14px;margin-bottom:16px}
+.recovery{margin:16px 0;background:#fbfaf3;border:1px solid #ebe6d6}
+.lessonLead strong,.recovery h3{color:#0d5a45}
+.lessonLead a,.recovery a{text-decoration:none}
+.starter,.pathRow{border-top:1px solid #16483924;padding-top:12px;margin-top:12px}
+.deckActions{margin:12px 0}
+.recovery summary,.starter summary{cursor:pointer;font-weight:600;margin-top:10px}
+#draft h3{margin:20px 0 10px}
+#draft textarea,#warmForm textarea{min-height:82px}
+#draft input,#draft textarea,#warmForm textarea,#warmForm input{margin-top:6px}
+#projector .longSlide{font-size:clamp(20px,3.6vw,43px)}
+#projector section{overflow-wrap:anywhere}
+@media(max-width:1050px){.deskNav button{padding:10px 9px}}
+@media(max-width:850px){.deskNav{display:grid;width:100%;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}.deskNav button{padding:8px 2px;font-size:13px}.deskNav button:last-child{grid-column:span 2}}
+@media(max-width:720px){
+ .recallCover{padding:18px;display:block}.recallCount{display:none}.growthForm{grid-template-columns:minmax(0,1fr) auto}
+ .growthForm input{grid-column:1/-1}.courseLine{font-size:14px;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+ .courseLine>*:nth-child(2){grid-area:2/1/3/3}.courseLine small{font-size:12px}
+ .lessonLead,.recovery{padding:13px}.deckActions .btn{font-size:13px;flex:1;padding:10px 3px}
+ .recallFilters{gap:6px}.recallFilters select{padding-left:7px;font-size:14px}
+ #paperForm .lessonRow{grid-template-columns:minmax(0,1fr) minmax(0,.8fr) minmax(0,1.2fr)}
+ #paperForm select{font-size:13px;padding-left:4px}
+}
+@media print{#lessonPrint section{min-height:114mm;break-inside:avoid}}
