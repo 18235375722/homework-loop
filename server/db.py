@@ -668,20 +668,20 @@ def student_overview(task_id=0):
     c = conn()
     stus = [dict(r) for r in c.execute(
         "SELECT id AS uid, username AS no, name FROM v_users WHERE role='student'").fetchall()]
+    # 整班共用一次聚合查询和一次按任务查询，避免逐人重复查询。
+    counts = {r["uid"]:r for r in c.execute(
+        "SELECT uid, count(*) AS n, AVG(CASE WHEN status='ok' AND verify!='pending' THEN score END) AS avg "
+        "FROM v_subs GROUP BY uid")}
+    current = {r["uid"]:r for r in c.execute(
+        "SELECT id,uid,status,verify,score,at FROM v_subs WHERE task_id=? ORDER BY id", (task_id,))} if task_id else {}
     out = []
     for st in stus:
-        allr = c.execute(
-            "SELECT status, score, verify FROM v_subs WHERE uid=?", (st["uid"],)).fetchall()
-        scored = [r["score"] for r in allr if r["status"] == "ok" and r["verify"] != "pending"]
-        cur = None
-        if task_id:
-            cur = c.execute(
-                "SELECT id, status, verify, score, at FROM v_subs WHERE uid=? AND task_id=? ORDER BY id DESC LIMIT 1",
-                (st["uid"], task_id)).fetchone()
+        total = counts.get(st["uid"])
+        cur = current.get(st["uid"])
         out.append({
             "uid": st["uid"], "no": st["no"], "name": st["name"],
-            "subs": len(allr),
-            "avg": round(sum(scored) / len(scored), 1) if scored else 0,
+            "subs": total["n"] if total else 0,
+            "avg": round(total["avg"] or 0, 1) if total else 0,
             "cur_status": (cur["status"] if cur else "none"),
             "cur_verify": (cur["verify"] if cur else ""),
             "cur_score": (cur["score"] if cur else 0),
@@ -758,13 +758,14 @@ def _latest_ok_subs(where="", args=()):
     return [dict(r) for r in rows]
 
 
-def _items_of(sub_ids):
+def _items_of(sub_ids, *, compact=False):
     if not sub_ids:
         return {}
     marks = ",".join("?" * len(sub_ids))
     c = conn()
+    fields = "sub_id,correct,point,error_type,no" if compact else "*"
     rows = c.execute(
-        "SELECT * FROM v_items WHERE sub_id IN (%s) ORDER BY sub_id, seq" % marks, tuple(sub_ids)
+        f"SELECT {fields} FROM v_items WHERE sub_id IN ({marks}) ORDER BY sub_id, seq", tuple(sub_ids)
     ).fetchall()
     c.close()
     out = {}
@@ -849,13 +850,17 @@ def _top_points(wrongs, n=3):
 
 def class_report():
     """老师「我的班级」：每人概况 + 全班薄弱点排行。"""
-    people = wrong_book()
     subs = _latest_ok_subs()
-    items = _items_of([s["id"] for s in subs])
+    items = _items_of([s["id"] for s in subs], compact=True)
+    with closing(conn()) as c:
+        people = {r["id"]:dict(uid=r["id"], no=r["username"], name=r["name"], scores=[], errors=[])
+                  for r in c.execute("SELECT id,username,name FROM v_users WHERE role='student'")}
 
     total_items = wrong_items = 0
     by_point, by_type = {}, {}
     for s in subs:
+        person = people.setdefault(s["uid"],dict(uid=s["uid"],no=s["no"],name=s["name"],scores=[],errors=[]))
+        person["scores"].append(s["score"])
         for it in items.get(s["id"], []):
             total_items += 1
             pt = it["point"] or "综合"
@@ -863,6 +868,7 @@ def class_report():
             b["total"] += 1
             if it["correct"]:
                 continue
+            person['errors'].append({'point':pt})
             wrong_items += 1
             b["wrong"] += 1
             b["names"][s["uid"]] = s["name"]
@@ -883,11 +889,13 @@ def class_report():
     weak.sort(key=lambda r: (-r["rate"], -r["wrong"]))
 
     scores = [s["score"] for s in subs]
+    for p in people.values():
+        grades, errors = p.pop("scores"), p.pop("errors")
+        p.update(subs=len(grades),avg=round(sum(grades)/len(grades),1) if grades else 0,
+                 wrong=len(errors),points=_top_points(errors))
+    roster = sorted(people.values(),key=lambda r:(0,int(r["no"])) if str(r["no"]).isdigit() else (1,str(r["no"])))
     return {
-        "students": [{
-            "uid": p["uid"], "no": p["no"], "name": p["name"], "subs": p["subs"],
-            "avg": p["avg"], "wrong": p["wrong"], "points": p["points"],
-        } for p in people],
+        "students": roster,
         "weak": weak,
         "error_types": [{"type": k, "n": v} for k, v in
                         sorted(by_type.items(), key=lambda kv: -kv[1])],

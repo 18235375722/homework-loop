@@ -16,10 +16,13 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import Response
+from PIL import Image
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import agent, config, db, grader, studio
+from . import agent, config, db, grader, studio, previews
 
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
@@ -27,11 +30,23 @@ app = FastAPI(title="知芽", docs_url=None, redoc_url=None)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
+class TextCompression(GZipMiddleware):
+    async def __call__(self, scope, receive, send):
+        # 保留助教的流式传输，跳过已压缩的图片。
+        if scope.get("path","").startswith(("/uploads/", "/api/agent/stream")):
+            return await self.app(scope, receive, send)
+        return await super().__call__(scope, receive, send)
+
+
+app.add_middleware(TextCompression, minimum_size=1024, compresslevel=4)
+
+
 @app.middleware("http")
 async def no_store(request: Request, call_next):
     """页面和接口都不让浏览器缓存：公用设备上退出了就是退出了，
     返回键、后退缓存都不会再带出上一个人的界面。"""
-    user = db.user_by_session(request.cookies.get("sid",""))
+    sid = request.cookies.get("sid")
+    user = await run_in_threadpool(db.user_by_session, sid) if sid and request.url.path.startswith(("/api/","/uploads/")) else None
     request.state.account = user
     room, subject = 1, ""
     if user:
@@ -200,7 +215,7 @@ async def agent_chat(request: Request):
 
 
 @app.get("/uploads/{name}")
-def upload(request: Request, name: str):
+def upload(request: Request, name: str, size: str = ""):
     u = need(request)
     if not u or Path(name).name != name or name in (".", ".."):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
@@ -215,8 +230,14 @@ def upload(request: Request, name: str):
         if not own:
             return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     p = db.UPLOADS / name
-    if not p.exists():
+    if not p.is_file():
         return JSONResponse({"ok": False, "error": "文件不存在"}, status_code=404)
+    if size in previews.SIZES:
+        try:
+            return Response(previews.preview(p, size), media_type="image/jpeg")
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            # 老卷面格式不支持预览时仍可查看原图。
+            pass
     return FileResponse(p)
 
 
@@ -687,10 +708,13 @@ def mastery(request: Request, item_id: int, payload: dict):
 
 
 @app.get("/api/class")
-def my_class(request: Request):
+def my_class(request: Request, task_id: int = 0):
     if not need(request, "teacher"):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
-    return {"ok": True, **db.class_report()}
+    report = db.class_report()
+    if task_id and db.task_by_id(task_id):
+        report["stats"] = build_stats(task_id)
+    return {"ok": True, **report}
 
 
 @app.get("/api/students")
@@ -754,7 +778,7 @@ def build_stats(task_id: int):
     buckets = {}
     type_all = {}          # 全班错因汇总：{错因: 次数}
     score_list = []
-    items = db._items_of([s["id"] for s in subs])
+    items = db._items_of([s["id"] for s in subs], compact=True)
     for s in subs:
         score_list.append(s["score"])
         for it in items.get(s["id"], []):

@@ -175,6 +175,7 @@ input:focus{border-color:var(--brand-line);background:#fff}
   .top{padding:0 12px}
   .top .title{max-width:46%}
 }
+@media(max-width:820px),(pointer:coarse){.top{backdrop-filter:none;background:#fbfbfc}}
 </style>
 </head>
 <body>
@@ -388,7 +389,7 @@ function msgHTML(m){
     return `<div class="turn me">
       <div class="ava">我</div>
       <div class="body"><div class="bub"><div class="text">${rich(txt)}</div>
-        ${imgs.length ? `<div class="imgs">${imgs.map(p => `<img src="${esc(p.image_url.url)}" onclick="window.open(this.src)">`).join('')}</div>` : ''}
+        ${imgs.length ? `<div class="imgs">${imgs.map(p => `<img decoding="async" loading="lazy" src="${esc(p.image_url.url)}" onclick="window.open(this.src)">`).join('')}</div>` : ''}
       </div></div></div>`;
   }
   const s = splitThink(m.content);
@@ -408,7 +409,9 @@ function msgHTML(m){
     </div></div>`;
 }
 
+let liveFrame=0;
 function paint(){
+  cancelAnimationFrame(liveFrame);liveFrame=0;
   const c = curSess();
   if (!c){ $('flow').innerHTML = welcomeHTML(); return; }
   $('flow').innerHTML = c.msgs.length ? c.msgs.map(msgHTML).join('') : welcomeHTML();
@@ -419,7 +422,12 @@ function paint(){
 }
 
 function paintLive(){
+  if(!liveFrame)liveFrame=requestAnimationFrame(paintLastMessage);
+}
+function paintLastMessage(){
+  liveFrame=0;
   const c = curSess();
+  if(!c)return;
   const m = c.msgs[c.msgs.length - 1];
   if (!m || m.role !== 'assistant') return;
   const turns = $('flow').querySelectorAll('.turn');
@@ -444,7 +452,7 @@ function pickImages(input){
 
 function paintPending(){
   $('pending').innerHTML = S.imgs.map((src, i) =>
-    `<div class="pend"><img src="${src}"><b onclick="dropImg(${i})">×</b></div>`).join('');
+    `<div class="pend"><img decoding="async" loading="lazy" src="${src}"><b onclick="dropImg(${i})">×</b></div>`).join('');
 }
 
 function dropImg(i){ S.imgs.splice(i, 1); paintPending(); }

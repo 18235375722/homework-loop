@@ -23,7 +23,7 @@ def final_subs(tid=None):
 
 def matrix(tid):
     subs = final_subs(tid)
-    items = db._items_of([s["id"] for s in subs])
+    items = db._items_of([s["id"] for s in subs], compact=True)
     people = []
     agg = {}
     for s in subs:
@@ -50,7 +50,7 @@ def matrix(tid):
 def quality(tid):
     # 旧题缺少原始事件，不能把教师核定后的结果冒充自动判读。
     with closing(db.conn()) as c:
-        records = c.execute("SELECT i.*,s.verify,s.status FROM items i JOIN v_subs s ON s.id=i.sub_id "
+        records = c.execute("SELECT i.fixed,i.changed,i.reason,i.need_review,i.conf,i.disagree FROM items i JOIN v_subs s ON s.id=i.sub_id "
                             "WHERE s.task_id=? AND s.status IN ('ok','check') AND s.verify!='pending'", (tid,)).fetchall()
         audits = c.execute("SELECT a.*,e.verdict AS first_vote FROM audits a JOIN items i ON i.id=a.item_id "
                            "JOIN v_subs s ON s.id=i.sub_id LEFT JOIN grade_events e ON e.item_id=i.id "
@@ -82,7 +82,7 @@ def weekly():
     subjects = Counter()
     for sub in rows:
         subjects[sub["subject"] or "未分类"] += 1
-    for group in db._items_of([s["id"] for s in rows]).values():
+    for group in db._items_of([s["id"] for s in rows], compact=True).values():
         for item in group:
             if not item["correct"]:
                 counts[item["point"] or "综合"] += 1

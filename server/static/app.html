@@ -487,19 +487,94 @@ function toast(m){
 /* 大图查看：点缩略图全屏看原图，点图即关；双指、滚轮、双击都能放大 */
 const LB = {on:false, scale:1, x:0, y:0, moved:false, drag:false, lastTap:0};
 
+// 卷面仅在当前页面短暂复用。缩略图进入视口才请求，放大时再读取原卷。
+const photoURLs=new Map(), photoJobs=new Map();
+let photoBytes=0;
+function clearPhotos(){
+  for(const job of photoJobs.values())job.controller.abort();
+  photoJobs.clear();
+  for(const item of photoURLs.values())URL.revokeObjectURL(item.url);
+  photoURLs.clear();photoBytes=0;
+}
+function photoURL(src){
+  if(src.startsWith('blob:'))return Promise.resolve(src);
+  const hit=photoURLs.get(src);
+  if(hit){
+    photoURLs.delete(src);photoURLs.set(src,hit);
+    return Promise.resolve(hit.url);
+  }
+  if(photoJobs.has(src))return photoJobs.get(src).promise;
+  const controller=new AbortController();
+  const job={controller};
+  job.promise=fetch(src,{signal:controller.signal,priority:src.endsWith('?size=thumb')?'low':'high'})
+    .then(r=>{if(!r.ok)throw new Error();return r.blob()})
+    .then(blob=>{
+      if(controller.signal.aborted)throw new Error();
+      const url=URL.createObjectURL(blob);
+      photoURLs.set(src,{url,bytes:blob.size});photoBytes+=blob.size;
+      while(photoURLs.size>1&&(photoURLs.size>70||photoBytes>6*1024*1024)){
+        const [key,old]=photoURLs.entries().next().value;
+        photoURLs.delete(key);photoBytes-=old.bytes;URL.revokeObjectURL(old.url);
+      }
+      return url;
+    }).finally(()=>{if(photoJobs.get(src)===job)photoJobs.delete(src)});
+  photoJobs.set(src,job);
+  return job.promise;
+}
+function loadThumb(img){
+  const src=img.dataset.src;
+  photoURL(src+'?size=thumb').then(url=>{if(img.isConnected)img.src=url})
+    .catch(()=>{if(img.isConnected)img.alt='重试'});
+}
+const thumbObserver='IntersectionObserver' in window?new IntersectionObserver(entries=>{
+  for(const e of entries)if(e.isIntersecting&&e.target.isConnected){
+    thumbObserver.unobserve(e.target);loadThumb(e.target);
+  }
+},{rootMargin:'200px 0px'}):null;
+function observePhotos(){
+  thumbObserver?.disconnect();
+  app.querySelectorAll('img[data-src]').forEach(img=>thumbObserver?thumbObserver.observe(img):loadThumb(img));
+}
+function previewSheet(img){
+  const src=img.dataset.sheet;
+  const small=photoURLs.get(src+'?size=thumb');
+  if(small)img.src=small.url;
+  photoURL(src+'?size=preview').then(url=>{if(img.isConnected)img.src=url})
+    .catch(()=>{if(img.isConnected)img.alt='请点开原图'});
+}
+function freeFile(){
+  if(S.file)URL.revokeObjectURL(S.file.url);
+  S.file=null;
+}
+
 function viewPhoto(src){
   const box = $('lightbox'); if(!box) return;
+  clearTimeout(LB.closeTimer);
   LB.on = true; LB.scale = 1; LB.x = 0; LB.y = 0; LB.moved = false; LB.drag = false; LB.lastTap = 0;
-  box.innerHTML = '<div class="lb-stage"><img id="lbImg" alt=""></div>' +
+  box.innerHTML = '<div class="lb-stage"><img id="lbImg" alt="" decoding="async"></div>' +
     '<div class="lb-close">×</div>' +
     '<div class="lb-hint">点图片关闭　·　双指 / 滚轮放大　·　双击放大</div>' +
     '<div class="lb-load" id="lbLoad"></div>';
   box.classList.add('on');
   document.documentElement.style.overflow = 'hidden';
   const img = $('lbImg'), load = $('lbLoad');
-  img.onload = () => { if(load) load.remove(); applyLb(0); };
-  img.onerror = () => { if(load) load.remove(); };
-  img.src = src;
+  LB.src=src;
+  const small=photoURLs.get(src+'?size=preview')||photoURLs.get(src+'?size=thumb');
+  if(small){img.src=small.url;img.classList.add('lb-preview')}
+  photoURL(src).then(async url=>{
+    if(!img.isConnected)return;
+    const full=new Image();
+    full.src=url;
+    if(full.decode)await full.decode();
+    if(!img.isConnected)return;
+    img.src=url;img.classList.remove('lb-preview');load.remove();applyLb(0);
+  }).catch(()=>{
+    if(!img.isConnected)return;
+    load.remove();
+    const retry=document.createElement('button');
+    retry.className='btn lb-retry';retry.textContent='原图加载失败，点击重试';
+    retry.onclick=()=>viewPhoto(src);box.appendChild(retry);
+  });
   const hint = box.querySelector('.lb-hint');
   setTimeout(() => { if(hint) hint.classList.add('hide'); }, 2800);
   bindLightbox(img, box);
@@ -507,6 +582,10 @@ function viewPhoto(src){
 }
 
 function applyLb(anim){
+  cancelAnimationFrame(LB.frame);
+  LB.frame=requestAnimationFrame(()=>paintLb(anim));
+}
+function paintLb(anim){
   const img = $('lbImg'); if(!img) return;
   img.classList.toggle('anim', !!anim);
   img.style.transform = 'translate3d(' + LB.x + 'px,' + LB.y + 'px,0) scale(' + LB.scale + ')';
@@ -577,7 +656,9 @@ function bindLightbox(img, box){
   box.ontouchstart = e => {
     clearTimeout(LB.closeTimer);
     LB.lastTouch = Date.now();
+    if(e.target.closest('.lb-retry'))return;
     img.dataset.pull = '';
+    img.classList.remove('anim');
     if(e.touches.length === 2){
       pinch0 = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
       pinchS = LB.scale; moved = true;
@@ -623,6 +704,7 @@ function bindLightbox(img, box){
   };
 
   box.ontouchend = e => {
+    if(e.target.closest('.lb-retry'))return;
     if(e.target.classList && e.target.classList.contains('lb-close')){ clearTimeout(LB.closeTimer); closePhoto(); return; }
     if(e.touches.length > 0) return;
     const dt = Date.now() - t0;
@@ -658,6 +740,12 @@ function bindLightbox(img, box){
 
 function closePhoto(){
   const box = $('lightbox'); if(!box || !LB.on) return;
+  cancelAnimationFrame(LB.frame);clearTimeout(LB.closeTimer);
+  for(const event of ['wheel','dblclick','click','mousedown','mousemove','mouseup','touchstart','touchmove','touchend'])box['on'+event]=null;
+  document.onkeydown=null;
+  const job=photoJobs.get(LB.src);
+  if(job){job.controller.abort();photoJobs.delete(LB.src)}
+  LB.src=null;
   LB.on = false; LB.scale = 1; LB.x = 0; LB.y = 0;
   box.classList.remove('on');
   box.innerHTML = '';
@@ -747,7 +835,7 @@ async function logout(){
   try{ await api('/api/logout', {method:'POST'}); }catch(e){}
   clearTimeout(window._verT);
   closeModal(); closePrint(); closePhoto();
-  releaseBatch();lesson=null;endProject();closeLottery();
+  freeFile();clearPhotos();releaseBatch();lesson=null;endProject();closeLottery();
   S = freshState();
   render();
 }
@@ -779,6 +867,7 @@ async function boot(){
 }
 
 function render(){
+  thumbObserver?.disconnect();
   $('who').innerHTML = S.role
     ? `${esc(S.name)}<span style="color:#ddd">|</span><span class="link" onclick="openPwdModal()">改密码</span><span style="color:#ddd">|</span><span class="link" onclick="logout()">退出</span>` : '';
   // 小助教只做成右下角悬浮球，登录页不出现
@@ -793,6 +882,8 @@ function render(){
 }
 
 function labelTables(root){
+  if(root===app)observePhotos();
+  root.querySelectorAll('img[data-sheet]').forEach(previewSheet);
   root.querySelectorAll('table.t').forEach(table=>{
     const labels = Array.from(table.querySelectorAll('thead th'), th=>th.textContent.trim());
     table.querySelectorAll('tbody tr:not(.ana)').forEach(tr=>{
@@ -803,7 +894,7 @@ function labelTables(root){
     });
   });
 }
-new MutationObserver(()=>labelTables($('modal'))).observe($('modal'),{childList:true,subtree:true});
+new MutationObserver(()=>labelTables($('modal'))).observe($('modal'),{childList:true});
 
 /* ---------------- 学生端 ---------------- */
 function statusTag(s){
@@ -850,7 +941,7 @@ function studentView(){
       <tbody>${subs.map(s=>`<tr>
         <td class="muted">第 ${s.attempt||1} 次</td>
         <td class="muted">${esc(s.at)}</td>
-        <td>${s.photo?`<img class="thumb clickable" src="/uploads/${s.photo}" alt="点开放大" onclick="viewPhoto('/uploads/${s.photo}')">`:'<span class="nopic"></span>'}</td>
+        <td>${s.photo?`<img class="thumb clickable" decoding="async" width="44" height="44" data-src="/uploads/${encodeURIComponent(s.photo)}" alt="点开放大" onclick="viewPhoto(this.dataset.src)">`:'<span class="nopic"></span>'}</td>
         <td>${statusTag(s)}</td>
         <td>${s.status==='ok'||s.status==='check'?`<span class="score hi">${scoreText(s)}</span>`:'<span class="muted">—</span>'}</td>
         <td><a class="link" onclick="openSub(${s.id})">查看</a></td>
@@ -861,7 +952,7 @@ function studentView(){
 
 /* 学生切换作业：清掉上一份的结果和已选照片，重新拉数据 */
 function studentSwitch(tid){
-  S.last = null; S.file = null; S.subId = null;
+  S.last = null; freeFile(); S.subId = null;
   refreshState(tid);
 }
 
@@ -877,7 +968,7 @@ function submitCard(){
         <div class="t2">正对纸面、光线均匀，整页拍完整</div>
       </div>
       <input type="file" id="f" accept="image/*" style="display:none">
-      ${S.file?`<div class="preview"><div class="sheetThumb"><img src="${S.file.url}" alt="预览"><i id="studentCover"></i></div>
+      ${S.file?`<div class="preview"><div class="sheetThumb clickable" onclick="viewPhoto(S.file.url)"><img decoding="async" src="${S.file.url}" alt="预览"><i id="studentCover"></i></div>
         <label class="f"><span>请遮住身份信息，勿遮挡题目</span><select id="studentMask" onchange="$('studentCover').style.height=this.value+'%'">
         <option value="0">不遮盖</option><option value="6">遮盖顶部 6%</option><option value="10">遮盖顶部 10%</option><option value="15">遮盖顶部 15%</option><option value="20">遮盖顶部 20%</option></select></label>
         <div class="muted" style="margin-top:6px">${esc(S.file.name)}　<a class="link" onclick="clearFile()">重新选择</a></div></div>`:''}
@@ -890,8 +981,8 @@ function submitCard(){
 }
 
 function setMode(m){ S.mode = m; render(); }
-function clearFile(){ S.file = null; render(); }
-function retry(){ S.last = null; S.file = null; S.subId = null; render(); }
+function clearFile(){ freeFile(); render(); }
+function retry(){ S.last = null; freeFile(); S.subId = null; render(); }
 
 function bindFile(){
   const f = $('f');
@@ -900,55 +991,45 @@ function bindFile(){
     const file = f.files[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) return toast('请选择图片');
-    const r = new FileReader();
-    r.onload = e => { S.file = {name:file.name, url:e.target.result, blob:file}; render(); };
-    r.readAsDataURL(file);
+    freeFile();
+    S.file={name:file.name,url:URL.createObjectURL(file),blob:file};
+    render();
   };
 }
 
 /* 照片清晰度检测（本地像素分析） */
-function checkPhoto(blob){
-  return new Promise((res, rej) => {
-    const img = new Image(), url = URL.createObjectURL(blob);
-    img.onload = () => {
-      try{
-        const k = Math.min(1, 800 / Math.max(img.width, img.height));
-        const w = Math.max(2, Math.round(img.width*k)), h = Math.max(2, Math.round(img.height*k));
-        const cv = document.createElement('canvas'); cv.width=w; cv.height=h;
-        const ctx = cv.getContext('2d', {willReadFrequently:true});
-        ctx.drawImage(img, 0, 0, w, h);
-        const d = ctx.getImageData(0,0,w,h).data;
-        const g = new Float32Array(w*h); let sum=0;
-        for (let i=0,p=0;i<d.length;i+=4,p++){ const v=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2]; g[p]=v; sum+=v; }
-        const mean = sum/(w*h);
-        let s1=0,s2=0,cnt=0;
-        for (let y=1;y<h-1;y++) for (let x=1;x<w-1;x++){
-          const i=y*w+x, lap=4*g[i]-g[i-1]-g[i+1]-g[i-w]-g[i+w];
-          s1+=lap; s2+=lap*lap; cnt++;
-        }
-        const lapVar = Math.max(0, s2/cnt - Math.pow(s1/cnt,2));
-        let mu=0; for (let i=0;i<g.length;i++) mu += (g[i]-mean)*(g[i]-mean);
-        const std = Math.sqrt(mu/g.length);
-        const clamp = v => Math.max(0, Math.min(1, v));
-        const sharp = clamp(0.7*clamp((Math.log10(lapVar+1)-1)/2) + 0.3*clamp(std/45));
-        let bright = 1;
-        if (mean<85) bright = clamp(mean/85);
-        else if (mean<105) bright = clamp((mean-55)/50);
-        else if (mean>244 && std<14) bright = .35;
-        const reso = clamp(Math.min(img.width,img.height)/1200);
-        const score = Math.round(100*(0.5*sharp+0.25*bright+0.25*reso));
-        const issues = [];
-        if (sharp<0.45) issues.push('照片模糊');
-        if (mean<85) issues.push('光线太暗');
-        if (mean>244 && std<14) issues.push('反光过强');
-        if (reso<0.45) issues.push('分辨率过低');
-        URL.revokeObjectURL(url);
-        res({score, issues});
-      }catch(e){ URL.revokeObjectURL(url); rej(e); }
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('图片读取失败')); };
-    img.src = url;
-  });
+function checkPhoto(img){
+  const k = Math.min(1, 800 / Math.max(img.width, img.height));
+  const w = Math.max(2, Math.round(img.width*k)), h = Math.max(2, Math.round(img.height*k));
+  const cv = document.createElement('canvas'); cv.width=w; cv.height=h;
+  const ctx = cv.getContext('2d', {willReadFrequently:true});
+  ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0,0,w,h).data;
+  const g = new Float32Array(w*h); let sum=0;
+  for (let i=0,p=0;i<d.length;i+=4,p++){ const v=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2]; g[p]=v; sum+=v; }
+  const mean = sum/(w*h);
+  let s1=0,s2=0,cnt=0;
+  for (let y=1;y<h-1;y++) for (let x=1;x<w-1;x++){
+    const i=y*w+x, lap=4*g[i]-g[i-1]-g[i+1]-g[i-w]-g[i+w];
+    s1+=lap; s2+=lap*lap; cnt++;
+  }
+  const lapVar = Math.max(0, s2/cnt - Math.pow(s1/cnt,2));
+  let mu=0; for (let i=0;i<g.length;i++) mu += (g[i]-mean)*(g[i]-mean);
+  const std = Math.sqrt(mu/g.length);
+  const clamp = v => Math.max(0, Math.min(1, v));
+  const sharp = clamp(0.7*clamp((Math.log10(lapVar+1)-1)/2) + 0.3*clamp(std/45));
+  let bright = 1;
+  if (mean<85) bright = clamp(mean/85);
+  else if (mean<105) bright = clamp((mean-55)/50);
+  else if (mean>244 && std<14) bright = .35;
+  const reso = clamp(Math.min(img.width,img.height)/1200);
+  const score = Math.round(100*(0.5*sharp+0.25*bright+0.25*reso));
+  const issues = [];
+  if (sharp<0.45) issues.push('照片模糊');
+  if (mean<85) issues.push('光线太暗');
+  if (mean>244 && std<14) issues.push('反光过强');
+  if (reso<0.45) issues.push('分辨率过低');
+  return {score,issues};
 }
 
 async function submitWork(){
@@ -964,20 +1045,20 @@ async function submitWork(){
     fd.append('task_id', S.tid || 0);        // 交到学生当前选中那份作业
     if (S.mode === 'photo'){
       btn.textContent = '正在检查照片…';
-      const q = await checkPhoto(S.file.blob);
+      const q = await preparePhoto(S.file,Number($('studentMask')?.value||0));
       if (!Number.isFinite(q.score) || q.score < 60){
         toast((q.issues.join('、') || '照片不够清晰') + '，请重拍后再交');
         btn.disabled = false; btn.textContent = '提交作业';
         return;
       }
-      fd.append('photo', await preparePhoto(S.file.blob,Number($('studentMask')?.value||0)), 'work.jpg');
+      fd.append('photo', q.blob, 'work.jpg');
       fd.append('quality', q.score);
       fd.append('issues', q.issues.join('、'));
     } else {
       fd.append('text', text);
     }
     const j = await api('/api/submit', {method:'POST', body: fd});
-    S.file = null;
+    freeFile();
 
     // 照片太糊：后台直接退回，不用等
     if (j.status === 'blur'){ S.last = j.sub; render(); return; }
@@ -1095,10 +1176,10 @@ function teacherView(){
   if (subs.some(s => s.verify === 'pending' || s.status === 'grading')){
     window._verT = setTimeout(function pollTeacher(){
       if(S.role!=='teacher')return;
-      if($('trialForm')?.dataset.edited || S.tab==='class'|| S.tab==='students'){
+      if(document.hidden || LB.on || $('mask').classList.contains('on') || draw || $('trialForm')?.dataset.edited || S.tab==='class'|| S.tab==='students'){
         window._verT=setTimeout(pollTeacher,4000);return;
       }
-      refreshState(S.tid);
+      refreshState(S.tid,true);
     }, 4000);
   }
 
@@ -1136,42 +1217,39 @@ function teacherView(){
 
     ${teacherNav()}
     ${S.tab==='class'?classView():S.tab==='students'?studentsTabView():
-      S.tab==='all'||S.tab==='todo'?listView(S.tab==='todo'?subs.filter(s=>['blur','check','error'].includes(s.status)):subs):lessonPanel()}
+      S.tab==='all'||S.tab==='todo'?listView(S.tab==='todo'?subs.filter(s=>['blur','check','error'].includes(s.status)):subs):`<div id="deskView">${lessonPanel()}</div>`}
   </div>`;
 }
 
 async function setTab(t){
-  S.tab = t;
-  if(['studio','quality','week'].includes(t))clearDesk();
-  if (t === 'class'){
-    render();
-    try{ S.cls = await api('/api/class'); }catch(e){ toast(e.message); }
-    render();
-    return;
-  }
-  if (t === 'students'){
-    S.selStu = null; S.stuSubs = null; S.stuInfo = null;
-    render();
-    await loadStudentsTab();
-    return;
+  S.tab=t;
+  if(['studio','quality','week'].includes(t) && Date.now()-(S.deskAt||0)>20000 && S.desk)clearDesk();
+  if(t==='class')return reloadClass();
+  if(t==='students'){
+    S.selStu=null;S.stuSubs=null;S.stuInfo=null;
+    if(S.stuList && Date.now()-S.listAt<20000){render();return}
+    return reloadStudentsTab();
   }
   render();
 }
 
-/* ---------------- 全部学生：点进去看每个学生的作业 ---------------- */
-async function loadStudentsTab(){
+async function reloadStudentsTab(){
+  const session=S, id=S.listRequest=(S.listRequest||0)+1;
+  S.stuList=null;render();
   try{
-    const j = await api('/api/students' + (S.tid ? '?task_id=' + S.tid : ''));
-    S.stuList = j.students || [];
-  }catch(e){ toast(e.message); S.stuList = []; }
-  if (S.tab === 'students') render();
+    const j=await api('/api/students'+(S.tid?'?task_id='+S.tid:''));
+    if(session!==S||id!==S.listRequest)return;
+    S.stuList=j.students||[];S.listAt=Date.now();
+  }catch(e){
+    if(session!==S||id!==S.listRequest)return;
+    toast(e.message);S.stuList=[];
+  }
+  if(S.tab==='students')render();
 }
-function reloadStudentsTab(){ S.stuList = null; render(); loadStudentsTab(); }
 
 function studentsTabView(){
   if (S.selStu){
     if (!S.stuSubs){
-      setTimeout(openStuHomework, 0, S.selStu);
       return `<div class="card"><div class="empty">正在打开该同学的作业…</div></div>`;
     }
     const d = S.stuInfo || {name:'', no:''}, subs = S.stuSubs || [];
@@ -1180,7 +1258,7 @@ function studentsTabView(){
     const rows = subs.map(s=>`<tr>
       <td>${esc(s.task_title || '（已删除的作业）')}</td>
       <td class="muted">第 ${s.attempt||1} 次</td>
-      <td>${s.photo?`<img class="thumb clickable" src="/uploads/${s.photo}" alt="点开放大" onclick="viewPhoto('/uploads/${s.photo}')">`:'<span class="nopic"></span>'}</td>
+      <td>${s.photo?`<img class="thumb clickable" decoding="async" width="44" height="44" data-src="/uploads/${encodeURIComponent(s.photo)}" alt="点开放大" onclick="viewPhoto(this.dataset.src)">`:'<span class="nopic"></span>'}</td>
       <td class="muted">${s.quality}</td>
       <td>${statusTag(s)}</td>
       <td>${s.status==='ok'||s.status==='check'?`<span class="score ${s.score>=80?'hi':''}">${scoreText(s)}</span>`:'<span class="muted">—</span>'}</td>
@@ -1200,7 +1278,6 @@ function studentsTabView(){
       <tbody>${rows}</tbody></table>` : `<div class="empty">这位同学还没有交过作业</div>`}</div>`;
   }
   if (!S.stuList){
-    setTimeout(loadStudentsTab, 0);
     return `<div class="card"><div class="empty">正在读取学生名单…</div></div>`;
   }
   const rows = S.stuList;
@@ -1227,18 +1304,16 @@ function studentsTabView(){
 }
 
 async function openStuHomework(uid){
-  if (window._stuLoading === uid) return;
-  window._stuLoading = uid;
+  const session=S;
   S.selStu = uid;
   S.stuInfo = (S.stuList || []).find(x => x.uid === uid) || S.stuInfo || null;
   S.stuSubs = null;
   render();
   try{
     const j = await api('/api/students/' + uid);
-    if (S.selStu !== uid) return;
+    if (S!==session || S.selStu !== uid) return;
     S.stuInfo = j.student; S.stuSubs = j.subs || [];
-  }catch(e){ toast(e.message); S.selStu = null; S.stuSubs = null; }
-  window._stuLoading = 0;
+  }catch(e){ if(S!==session||S.selStu!==uid)return; toast(e.message); S.selStu = null; S.stuSubs = null; }
   render();
 }
 function closeStuHomework(){ S.selStu = null; S.stuSubs = null; S.stuInfo = null; render(); }
@@ -1251,7 +1326,7 @@ function listView(rows){
       <td class="mono">${esc(s.no)}</td>
       <td>${esc(s.name)}</td>
       <td class="muted">第 ${s.attempt||1} 次</td>
-      <td>${s.photo?`<img class="thumb clickable" src="/uploads/${s.photo}" alt="点开放大" onclick="viewPhoto('/uploads/${s.photo}')">`:'<span class="nopic"></span>'}</td>
+      <td>${s.photo?`<img class="thumb clickable" decoding="async" width="44" height="44" data-src="/uploads/${encodeURIComponent(s.photo)}" alt="点开放大" onclick="viewPhoto(this.dataset.src)">`:'<span class="nopic"></span>'}</td>
       <td class="muted">${s.quality}</td>
       <td>${statusTag(s)}</td>
       <td>${s.status==='ok'||s.status==='check'?`<span class="score ${s.score>=80?'hi':''}">${scoreText(s)}</span>`:'<span class="muted">—</span>'}</td>
@@ -1264,7 +1339,7 @@ function listView(rows){
 async function delSub(sid, attempt){
   if (!confirm(`确定删除第 ${attempt} 次提交？删掉后重新提交的会往前补号，学生那边也看不到了。`)) return;
   const j = await api('/api/subs/' + sid + '/del', {method:'POST', body:'{}'});
-  if (j.ok){ toast('已删除'); refreshState(); } else { toast(j.error||'删除失败'); }
+  if (j.ok){ clearPhotos();toast('已删除'); refreshState(); } else { toast(j.error||'删除失败'); }
 }
 
 /* 老师手动切换批改方式：切换后新交的作业用它批改，已批好的不动 */
@@ -1287,7 +1362,7 @@ async function loadStats(){
   const el = $('statbox');
   if (!el) return;
   try{
-    const j = await api('/api/stats' + (S.tid ? '?task_id=' + S.tid : ''));
+    const j = S.cls?.stats || await api('/api/stats' + (S.tid ? '?task_id=' + S.tid : ''));
     const dist = j.dist || {};
     const distHtml = j.count ? Object.entries(dist).map(([k,v])=>
       `<div class="band"><span>${esc(k)}</span><div class="pbar"><i style="width:${100*v/j.count}%"></i></div><b>${v} 人</b></div>`).join('') : '';
@@ -1333,8 +1408,12 @@ async function loadStats(){
 function closeModal(){ if(sending)return; if($('modal').dataset.kind==='batch')releaseBatch(); $('mask').classList.remove('on'); $('modal').innerHTML=''; $('modal').dataset.kind=''; }
 
 async function openSub(id){
+  const session=S;
+  panel('作业详情','<div class="empty" id="loadingSub">正在打开卷面…</div>','sub');
+  const loading=$('loadingSub');
   try{
     const j = await api('/api/subs/' + id);
+    if(session!==S||!loading.isConnected)return;
     const s = j.sub;
     const items = s.items || [];
     const canFix = S.role === 'teacher';
@@ -1367,8 +1446,8 @@ async function openSub(id){
         <button class="btn sm" onclick="closeModal()">关闭</button></div>
       <div class="row" style="align-items:flex-start;gap:18px">
         <div class="photo-col">
-          ${s.questions?`<div class="textPaper"><b>模拟文字答卷</b>${s.questions.map((q,i)=>`<p>${i+1}. ${esc(q)}<br><strong>${esc(items.find(item=>+item.no===i+1)?.answer||'—')}</strong></p>`).join('')}</div>`:s.photo?`<div class="thumb clickable" onclick="viewPhoto('/uploads/${s.photo}')"><img src="/uploads/${s.photo}" alt="点开看原图"></div>
-            <div class="muted" style="margin-top:6px">清晰度 ${s.quality}　<a class="link" onclick="viewPhoto('/uploads/${s.photo}')">点图看大图</a></div>`
+          ${s.questions?`<div class="textPaper"><b>模拟文字答卷</b>${s.questions.map((q,i)=>`<p>${i+1}. ${esc(q)}<br><strong>${esc(items.find(item=>+item.no===i+1)?.answer||'—')}</strong></p>`).join('')}</div>`:s.photo?`<div class="thumb clickable" onclick="viewPhoto(this.firstElementChild.dataset.sheet)"><img decoding="async" data-sheet="/uploads/${encodeURIComponent(s.photo)}" alt="点开看原图"></div>
+            <div class="muted" style="margin-top:6px">清晰度 ${s.quality}　<a class="link" onclick="viewPhoto('/uploads/${encodeURIComponent(s.photo)}')">点图看大图</a></div>`
             :`<div class="nopic" style="width:100%;height:150px"></div><div class="muted" style="margin-top:6px">清晰度 ${s.quality}</div>`}
         </div>
         <div style="flex:1;min-width:260px">
@@ -1394,7 +1473,7 @@ async function openSub(id){
         </div>
       </div>`;
     $('mask').classList.add('on');
-  }catch(e){ toast(e.message); }
+  }catch(e){ if(loading.isConnected){closeModal();toast(e.message)} }
 }
 
 async function fixItem(itemId, correct){
@@ -1592,19 +1671,25 @@ function handoutReady(){
 function closePrint(){ $('printwrap').classList.remove('on'); $('pframe').src = 'about:blank'; }
 function printFrame(){ $('pframe').contentWindow.print(); }
 
-async function refreshState(tid){
-  const session = S;
+async function refreshState(tid,poll=false){
+  const session = S, request = S.refreshRequest=(S.refreshRequest||0)+1;
   try{
     // 没指定就沿用当前选中的作业，避免交完刷新时跳回最新那份
     const use = tid || S.tid || 0;
     const q = use ? ('?task_id=' + use) : '';
     const st = await api('/api/state' + q);
-    if (session !== S || st.role !== S.role) return;
+    if (session !== S || request!==S.refreshRequest || st.role !== S.role) return;
+    if(poll && (LB.on || $('mask').classList.contains('on') || draw || $('trialForm')?.dataset.edited || JSON.stringify(st.subs)===JSON.stringify(S.state.subs))){
+      window._verT=setTimeout(()=>{if(S===session&&request===S.refreshRequest)refreshState(S.tid,true)},4000);
+      return;
+    }
+    S.stuList=null;S.cls=null;
     S.state = st; S.role = st.role;
     clearDesk();
     S.tid = st.task ? st.task.id : 0;
+    if(S.role==='teacher' && (S.tab==='class'||S.tab==='students'))return setTab(S.tab);
     render();
-  }catch(e){}
+  }catch(e){if(session===S && poll && request===S.refreshRequest)window._verT=setTimeout(()=>{if(S===session&&request===S.refreshRequest)refreshState(S.tid,true)},5000)}
 }
 
 function switchTask(tid){ S.tab = 'studio'; refreshState(tid); }
@@ -1706,7 +1791,7 @@ async function reloadWrong(){
   const session = S;
   const id = S.bookRequest = (S.bookRequest||0)+1;
   S.wbError = false;
-  if (!S.wb) render();
+  render();
   try{
     const j = await api('/api/wrongbook');
     if (session !== S || id !== S.bookRequest) return;
@@ -1850,9 +1935,11 @@ async function openStudent(uid){
     <button class="btn sm" onclick="closeModal()">关闭</button></div><div class="empty">正在打开…</div>`;
   $('mask').classList.add('on');
   try{
-    S.wbStu = (await api('/api/wrongbook?uid=' + uid)).student;
-    renderStudentModal();
-  }catch(e){ toast(e.message); closeModal(); }
+    const placeholder=$('modal').firstElementChild;
+    const result=await api('/api/wrongbook?uid='+uid);
+    if(!placeholder.isConnected)return;
+    S.wbStu=result.student;renderStudentModal();
+  }catch(e){ if($('modal').dataset.kind==='wb'){toast(e.message);closeModal()} }
 }
 function renderStudentModal(){
   const d = S.wbStu; if (!d) return;
@@ -1864,9 +1951,13 @@ function renderStudentModal(){
 }
 
 async function reloadClass(){
-  S.cls = null; render();
-  try{ S.cls = await api('/api/class'); }catch(e){ toast(e.message); }
-  render();
+  const session=S,id=S.classRequest=(S.classRequest||0)+1;
+  S.cls=null;render();
+  try{
+    const data=await api('/api/class?task_id='+(S.tid||0));
+    if(S!==session||id!==S.classRequest||S.tab!=='class')return;
+    S.cls=data;render();
+  }catch(e){if(S===session&&S.tab==='class'){toast(e.message);setTab('all')}}
 }
 
 /* ================= 小助教悬浮球：可拖动、松手吸边 ================= */

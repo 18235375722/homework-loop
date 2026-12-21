@@ -50,10 +50,13 @@ async function loadDesk(){
   try{
     const d=await api(studioPath());
     if(S!==session||tid!==S.tid||version!==(S.deskVersion||0)) return;
-    S.desk=d;S.deskError=false;
+    S.desk=d;S.deskAt=Date.now();S.deskError=false;
   }catch(e){session.deskError=true;toast(e.message)}
   finally{if(session.loadingDesk===version) session.loadingDesk=null}
-  if(S===session&&['studio','quality','week'].includes(S.tab))render();
+  if(S===session&&['studio','quality','week'].includes(S.tab)){
+    const view=$('deskView');
+    if(view)view.innerHTML=lessonPanel();else render();
+  }
 }
 function clearDesk(){
   S.desk=null;S.deskError=false;S.deskVersion=(S.deskVersion||0)+1;
@@ -123,7 +126,7 @@ async function blindSample(){
     const {sample:r}=await api(studioPath()+'/sample');
     if(!r)return toast('没有可抽检的新题目');
     panel('独立盲评',`<div class="advice">第 ${esc(r.no)} 题 · ${esc(r.point)}<p>识别作答　${esc(r.answer)}</p></div>
-      ${r.photo?`<img class="auditPic clickable" alt="原卷" src="/uploads/${encodeURIComponent(r.photo)}" onclick="viewPhoto(this.src)">`:'<p>文字作业，请对照原题独立判断。</p>'}
+      ${r.photo?`<img class="auditPic clickable" decoding="async" alt="原卷" data-sheet="/uploads/${encodeURIComponent(r.photo)}" onclick="viewPhoto(this.dataset.sheet)">`:'<p>文字作业，请对照原题独立判断。</p>'}
       <div class="row"><button class="btn red" onclick="labelSample(${r.id},true)">判对</button>
       <button class="btn" onclick="labelSample(${r.id},false)">判错</button><button class="btn" onclick="blindSample()">无法判定，换题</button></div>`);
   }catch(e){toast(e.message)}
@@ -153,7 +156,7 @@ function openBatch(){
     <button class="btn" onclick="$('bCamera').click()">拍一张</button></div>
     <input hidden type="file" multiple accept="image/*" id="bFiles" onchange="appendSheets(this)">
     <input hidden type="file" accept="image/*" capture="environment" id="bCamera" onchange="appendSheets(this)"></div>
-    <div class="row batchBar">遮盖卷首 <select aria-label="遮盖卷首" id="maskTop" onchange="paintBatch()">
+    <div class="row batchBar">遮盖卷首 <select aria-label="遮盖卷首" id="maskTop" onchange="updateMask(this.value)">
     <option value="0">不遮盖</option><option value="6">顶部 6%</option><option value="10">顶部 10%</option><option value="15">顶部 15%</option><option value="20">顶部 20%</option></select>
     <span class="muted">照片将交给外部服务批改。灰色区域的原图内容不会上传，请遮住身份信息，保留题目。</span></div>
     <div id="batchList"></div><div class="batchFoot"><label><input type="checkbox" id="confirmBatch"> 已核对学生与遮盖范围</label>
@@ -169,29 +172,37 @@ function appendSheets(input){
   }
   input.value='';paintBatch();
 }
+function updateMask(percent){
+  $('confirmBatch').checked=false;
+  $('batchList').querySelectorAll('.sheetThumb i').forEach(i=>i.style.height=Number(percent)+'%');
+}
 function paintBatch(){
   if(!$('batchList'))return;
   $('confirmBatch').checked=false;
   $('batchList').innerHTML=batch.map((r,i)=>`<div class="sheet">
-    <button class="sheetThumb" onclick="viewPhoto(batch[${i}].url)" aria-label="核对本地原图"><img alt="" src="${r.url}"><i style="height:${Number($('maskTop').value)}%"></i></button>
+    <button class="sheetThumb" onclick="viewPhoto(batch[${i}].url)" aria-label="核对本地原图"><img loading="lazy" decoding="async" alt="" src="${r.url}"><i style="height:${Number($('maskTop').value)}%"></i></button>
     <div><b>${esc(r.file.name)}</b><small id="bs${i}">${esc(r.status)}</small>
     <select aria-label="选择学生" ${r.sid?'disabled':''} onchange="batch[${i}].uid=+this.value;$('confirmBatch').checked=false"><option value="0">选择学生</option>
     ${S.state.students.map(s=>`<option value="${s.uid}" ${r.uid===s.uid?'selected':''}>${esc(s.username)} · ${esc(s.name)}</option>`).join('')}</select></div>
     ${r.sid?'✓':`<button class="btn sm" onclick="URL.revokeObjectURL(batch[${i}].url);batch.splice(${i},1);paintBatch()">移除</button>`}</div>`).join('');
   $('sendBatch').textContent='开始批改 · '+batch.filter(r=>!r.sid).length+' 张';
 }
-async function preparePhoto(file,top=0){
-  const image=new Image(), url=URL.createObjectURL(file);
+async function preparePhoto(source,top=0){
+  const image=new Image();
+  image.src=source.url;
+  try{await image.decode()}catch{throw new Error("图片读取失败")}
+  const result=checkPhoto(image);
+  if(!Number.isFinite(result.score)||result.score<60)return result;
+  const canvas=document.createElement("canvas");
   try{
-    image.src=url;await image.decode();
     const scale=Math.min(1,1900/Math.max(image.width,image.height));
-    const canvas=document.createElement('canvas');
     canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);
     const ctx=canvas.getContext('2d');
     ctx.drawImage(image,0,0,canvas.width,canvas.height);
     ctx.fillStyle='#b5c2bd';ctx.fillRect(0,0,canvas.width,Math.ceil(canvas.height*top/100));
-    return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('图片处理失败')),'image/jpeg',.88));
-  }finally{URL.revokeObjectURL(url)}
+    result.blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('图片处理失败')),'image/jpeg',.88));
+    return result;
+  }finally{canvas.width=canvas.height=0}
 }
 async function sendSheets(){
   if(sending||!batch.length)return;
@@ -205,10 +216,10 @@ async function sendSheets(){
     if(r.sid)continue;
     $('bs'+i).textContent='本地检查中…';
     try{
-      const q=await checkPhoto(r.file);
+      const q=await preparePhoto(r,top);
       if(!Number.isFinite(q.score)||q.score<60)throw new Error(q.issues.join('、')||'照片不清晰，请重拍');
       const fd=new FormData();
-      fd.append('photo',await preparePhoto(r.file,top),'sheet.jpg');
+      fd.append('photo',q.blob,'sheet.jpg');
       fd.append('quality',q.score);fd.append('task_id',tid);fd.append('student_id',r.uid);
       const j=await api('/api/submit',{method:'POST',body:fd});
       r.sid=j.sid;r.status='已收卷 · 前方 '+j.ahead+' 份';
@@ -283,9 +294,11 @@ function matched(l,step){
 let lesson=null;
 async function openLesson(id,showChart=false){
   const session=S;
+  panel('讲评课','<div class="empty" id="lessonLoading">正在读取练习记录…</div>');
+  const placeholder=$('lessonLoading');
   try{
     const l=await api('/api/lesson/'+id);
-    if(session!==S)return;
+    if(session!==S||!placeholder.isConnected)return;
     lesson=l;
     const today=l.today;
     const due=l.people.filter(p=>p.step<3&&p.due<=today);
@@ -319,7 +332,7 @@ async function openLesson(id,showChart=false){
       if(!rows.length)return toast('请至少登记一位学生');
       try{await postJSON('/api/lesson/'+id+'/paper',{rows});openLesson(id);loadDesk()}catch(err){toast(err.message)}
     };
-  }catch(e){toast(e.message)}
+  }catch(e){if(placeholder.isConnected){closeModal();toast(e.message)}}
 }
 function printLesson(){
   const box=document.createElement('div');box.id='lessonPrint';
@@ -410,7 +423,7 @@ async function chooseRoom(room,subject=S.state.view.subject){
   S.switching=true;
   try{
     await postJSON('/api/room',{room,subject});
-    clearTimeout(window._verT);lesson=null;releaseBatch();
+    clearTimeout(window._verT);lesson=null;clearPhotos();releaseBatch();
     const draws=S.draws;
     S=freshState();S.draws=draws;await boot();
     if(S.role)toast('已切换到'+S.state.view.roomName+' · '+(S.state.view.subject||'全科'));
