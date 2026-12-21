@@ -452,6 +452,18 @@ function freshState(){ return {role:null, name:'', tab:'all', stab:'work', mode:
 let S = freshState();
 function icon(name){
   const glyph = {
+    home:'M3 10l9-7 9 7v10H15v-7H9v7H3z',
+    screen:'M3 4h18v13H3zM12 17v4m-4 0h8M9 8l6 3-6 3z',
+    tray:'M3 13l3-9h12l3 9v7H3zM3 13h5l1 3h6l1-3h5',
+    verify:'M10 4H4v16h16v-8M9 15l1-4 9-9 3 3-9 9z',
+    bars:'M4 20V9m8 11V4m8 16v-7',more:'M4 12h1m6 0h1m6 0h1',
+    audit:'M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 11l3 3 5-5',
+    person:'M5 21v-2a7 7 0 0 1 14 0v2M12 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8',
+    staff:'M2 8l10-5 10 5-10 5zM6 10v7q6 5 12 0v-7M22 8v7',
+    sliders:'M3 7h3m5 0h10M3 17h10m5 0h3M6 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M13 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0',
+    grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+    down:'M6 9l6 6 6-6',right:'M9 6l6 6-6 6',
+    refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 4v5h-5',
     seed:'M12 21v-7C5 14 3 10 3 5c6 0 9 3 9 9 0-8 4-11 10-11 0 7-4 11-10 11',
     plus:'M5 12h14M12 5v14', draw:'M4 6h3q2 0 5 6t5 6h4m-3-3 3 3-3 3M4 18h3q2 0 3-2m4-8q1-2 3-2h4m-3-3 3 3-3 3',
     group:'M4 21v-2a6 6 0 0 1 12 0v2M10 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8M17 4q6 4 0 7m1 3q4 1 4 7',
@@ -869,7 +881,8 @@ async function boot(){
 
 function render(){
   thumbObserver?.disconnect();
-  $('who').innerHTML = S.role
+  document.body.classList.toggle('teacherMode',S.role==='teacher');
+  $('who').innerHTML = S.role==='student'
     ? `${esc(S.name)}<span style="color:#ddd">|</span><span class="link" onclick="openPwdModal()">改密码</span><span style="color:#ddd">|</span><span class="link" onclick="logout()">退出</span>` : '';
   // 小助教只做成右下角悬浮球，登录页不出现
   $('tutor').classList.toggle('on', !!S.role);
@@ -1170,62 +1183,30 @@ function resultCard(s){
 
 /* ---------------- 老师端 ---------------- */
 function teacherView(){
-  const st = S.state, t = st.task;
-  const subs = st.subs || [];
+  const subs = S.state.subs || [];
   // 有作业还在后台复核：每 4 秒自己刷新一次，复核完自动停
   clearTimeout(window._verT);
   if (subs.some(s => s.verify === 'pending' || s.status === 'grading')){
     window._verT = setTimeout(function pollTeacher(){
       if(S.role!=='teacher')return;
-      if(document.hidden || LB.on || $('mask').classList.contains('on') || draw || $('trialForm')?.dataset.edited || S.tab==='class'|| S.tab==='students'){
+      if(document.hidden || LB.on || $('mask').classList.contains('on') || draw || document.querySelector('.rosterSearch')?.value || $('trialForm')?.dataset.edited || S.tab==='class'|| S.tab==='students'){
         window._verT=setTimeout(pollTeacher,4000);return;
       }
       refreshState(S.tid,true);
     }, 4000);
   }
 
-  return `<div class="wrap workspace">
-    ${roomBar()}
-    <div class="card hero">
-      <div class="row">
-        <div style="min-width:260px">
-          <div class="eyebrow">${icon('book')} 本次作业</div>
-          <h3>${t?esc(t.title):'还没有作业'}</h3>
-          <div class="muted" style="margin-top:4px">
-            ${t?`${esc(t.subject||'')}　截止 ${esc(t.deadline||'未设置')}　提交码 ${esc(t.code)}`:'先新建一份作业，学生才能提交'}
-          </div>
-        </div>
-        <div class="spacer"></div>
-        ${(st.tasks||[]).length>1?`<select style="width:auto;min-width:150px" onchange="switchTask(this.value)">
-          ${st.tasks.map(x=>`<option value="${x.id}" ${t&&x.id===t.id?'selected':''}>${esc(x.title)}</option>`).join('')}
-        </select>`:''}
-        ${(st.models||[]).length?`<div class="row" style="gap:6px;flex-wrap:nowrap">
-          <span class="muted" style="white-space:nowrap">批改方式</span>
-          <select style="width:auto;min-width:198px" onchange="setGradeModel(this.value)" title="仅对新提交生效">
-            ${st.models.map(m=>`<option value="${m.id}" ${m.id===st.grade_model?'selected':''}>${esc(m.label)}</option>`).join('')}
-          </select>
-        </div>`:''}
-      </div>
-      ${t?.paper?'<div class="demoNote">模拟文字测验 · 按标准答案计分，复测记录仅供演示</div>':''}
-      <div class="ops">
-        ${t?`<button class="op main" onclick="openBatch()">${icon('camera')}批量收卷</button>`:''}
-        <button class="op ${!t?'main':''}" onclick="openTaskModal()">${icon('plus')}新建作业</button>
-        <button class="op" onclick="openLottery()" title="随机抽一位同学回答问题">${icon('draw')}随机点名</button>
-        <button class="op ${S.tab==='class'?'on':''}" onclick="setTab('class')">${icon('group')}我的班级</button>
-        ${t?`<button class="op" onclick="openPrint()">${icon('export')}导出讲评</button>`:''}
-      </div>
-    </div>
-
-    ${teacherNav()}
+  return `${roomBar()}${teacherNav()}<div class="workspace"><div class="deskContent">
+    ${deskHeading()}
     ${S.tab==='class'?classView():S.tab==='students'?studentsTabView():
-      S.tab==='all'||S.tab==='todo'?listView(S.tab==='todo'?subs.filter(s=>['blur','check','error'].includes(s.status)):subs):`<div id="deskView">${lessonPanel()}</div>`}
-  </div>`;
+      S.tab==='all'||S.tab==='todo'?submissionsPanel():`<div id="deskView">${lessonPanel()}</div>`}
+  </div></div>`;
 }
 
 async function setTab(t){
   S.tab=t;
   if(t==='recall')S.recalls=null;
-  if(['studio','quality','week'].includes(t) && Date.now()-(S.deskAt||0)>20000 && S.desk)clearDesk();
+  if(['studio','lessons','quality','week'].includes(t) && Date.now()-(S.deskAt||0)>20000 && S.desk)clearDesk();
   if(t==='class')return reloadClass();
   if(t==='students'){
     S.selStu=null;S.stuSubs=null;S.stuInfo=null;
@@ -1290,7 +1271,7 @@ function studentsTabView(){
       <div class="spacer"></div>
       <button class="btn sm" onclick="reloadStudentsTab()">刷新</button>
     </div>
-    <table class="t" style="margin-top:8px">
+    ${rosterSearch()}<table class="t rosterTable" style="margin-top:8px">
       <thead><tr><th>学号</th><th>姓名</th><th>本次作业</th><th>本次得分</th><th>累计提交</th><th>平均分</th><th></th></tr></thead>
       <tbody>${rows.map(s=>`<tr style="cursor:pointer" onclick="openStuHomework(${s.uid})">
         <td class="mono">${esc(s.no)}</td>
@@ -1320,9 +1301,23 @@ async function openStuHomework(uid){
 }
 function closeStuHomework(){ S.selStu = null; S.stuSubs = null; S.stuInfo = null; render(); }
 
+function filterRoster(input){
+  const term=input.value.trim().toLowerCase();
+  const root=input.closest('.card');
+  let visible=0;
+  for(const row of root.querySelectorAll('tbody tr')){
+    const match=[row.cells[0],row.cells[1]].some(cell=>cell.textContent.toLowerCase().includes(term));
+    row.hidden=!match;
+    if(match)visible++;
+  }
+  root.querySelector('.noMatch').hidden=!!visible;
+}
+function rosterSearch(){
+  return '<input type="search" class="rosterSearch" placeholder="搜索姓名或学号" aria-label="搜索姓名或学号" oninput="filterRoster(this)"><p class="muted noMatch" hidden>没有匹配的学生</p>';
+}
 function listView(rows){
   if (!rows.length) return `<div class="card"><div class="empty">暂无提交</div></div>`;
-  return `<div class="card"><table class="t">
+  return `<div class="card submissions">${rosterSearch()}<table class="t">
     <thead><tr><th>学号</th><th>姓名</th><th>次数</th><th>作业</th><th>清晰度</th><th>状态</th><th>得分</th><th>时间</th><th></th></tr></thead>
     <tbody>${rows.map(s=>`<tr>
       <td class="mono">${esc(s.no)}</td>
@@ -1407,7 +1402,13 @@ async function loadStats(){
 }
 
 /* ---------------- 弹层 ---------------- */
-function closeModal(){ if(sending)return; if($('modal').dataset.kind==='batch')releaseBatch(); $('mask').classList.remove('on'); $('modal').innerHTML=''; $('modal').dataset.kind=''; }
+function closeModal(){
+  if(sending)return;
+  const count=$('modal').dataset.kind==='lesson'?paperCount():0;
+  if(count&&!confirm('还有 '+count+' 人的登记未保存，确认关闭吗？'))return;
+  if($('modal').dataset.kind==='batch')releaseBatch();
+  $('mask').classList.remove('on'); $('modal').innerHTML=''; $('modal').dataset.kind='';
+}
 
 async function openSub(id){
   const session=S;
@@ -1694,7 +1695,7 @@ async function refreshState(tid,poll=false){
   }catch(e){if(session===S && poll && request===S.refreshRequest)window._verT=setTimeout(()=>{if(S===session&&request===S.refreshRequest)refreshState(S.tid,true)},5000)}
 }
 
-function switchTask(tid){ S.tab = 'studio'; refreshState(tid); }
+function switchTask(tid){ refreshState(Number(tid)); }
 
 /* ================= 错题本 / 我的班级 ================= */
 function pointStat(wrongs){
@@ -1925,7 +1926,7 @@ function classView(){
     <div class="card" style="margin-top:12px" ${S.state.view?.admin?'':'hidden'}>
       <div class="wb-head"><h3>管理账号</h3><div class="spacer"></div>
         <button class="btn sm" onclick="openAccountModal()">打开账号管理</button></div>
-      <div class="muted">管理当前班级的学生账号。学科教师可在页面顶部添加。</div>
+      <div class="muted">管理当前班级的学生账号。可在「学科教师」中添加任课老师。</div>
     </div>`;
 }
 
@@ -1977,6 +1978,7 @@ function initTutor(){
     y = Math.min(innerHeight - h - 8, Math.max(8, y));
     el.style.transition = anim ? 'transform .26s cubic-bezier(.2,.8,.3,1)' : 'none';
     el.style.left = x + 'px'; el.style.top = y + 'px';
+    el.style.setProperty('--tutor-top',y+'px');
     el.style.right = 'auto'; el.style.bottom = 'auto';
     return {x: x, y: y, w: w, h: h};
   }

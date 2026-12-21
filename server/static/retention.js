@@ -55,7 +55,7 @@ function ledger(rows,today,uid=0,filter=''){
     const when=p?p.due:l.people.map(s=>s.due).filter(Boolean).sort()[0];
     if(filter&&!(filter==='plan'?!l.taught:filter==='due'?due:(p||l)[filter]))return '';
     const phase=!l.taught?'已备课':l.eligible?'待回练':l.open_count?'跟进中':'已完成';
-    return `<button class="courseLine" onclick="openLesson(${l.id})">
+    return `<button class="courseLine" onclick="openLesson(${l.id},false,'${l.taught?'follow':'course'}')">
       <span><small>${esc(l.subject)}　${l.taught?'已讲 '+l.taught.slice(0,10):'计划 '+l.planned}</small>
       <b>${esc(l.point)}</b><small>${esc(l.title)}</small></span>
       <span>${p?`原答对 ${p.original}/${p.total}<div>${trail(p.history)}</div>`:`<small>当堂 ${l.started}/${n}　 三轮完成 ${l.done}/${n}</small>
@@ -81,11 +81,11 @@ function lessonHeader(l){
 }
 async function startLesson(id){
   if(!confirm('现在开始授课并向分组学生开放当堂练习？'))return;
-  try{await postJSON(lessonUrl(id,'/start'),{});updateLessons(id)}catch(e){toast(e.message)}
+  try{await postJSON(lessonUrl(id,'/start'),{});updateLessons(id,'paper')}catch(e){toast(e.message)}
 }
-function updateLessons(id){
-  openLesson(id);S.recalls=null;
-  if(S.tab==='recall')readRecalls();else{clearDesk();loadDesk()}
+function updateLessons(id,page='course'){
+  openLesson(id,false,page);S.recalls=null;clearDesk();
+  if(S.tab==='recall')readRecalls();else loadDesk()
 }
 async function showDeck(id,w=0,include=false){
   const session=S,owner=lesson;
@@ -131,12 +131,13 @@ function signalAdvice(p){
   return ({自信答错:'请学生解释理由，用反例检查误解。',由对转错:'遮住笔记，让学生回忆上次用过的方法。',连续答错:'先拆成一步，个别核对关键条件。',首轮答错:'先核对第一处偏差。',猜对待验:'换个情境，请学生独立说明理由。',刚刚改对:'下次抽查解题依据。',连续答对:'尝试迁移到新情境。'})[p.signal]||'按计划复测。';
 }
 async function warmupEditor(id){
+  if(paperCount())return toast('请先保存纸笔登记');
   const session=S;
   try{
     const l=await api(lessonUrl(id));
     if(session!==S)return;
     const roster=l.people.filter(s=>s.eligible);
-    if(!roster.length){toast('名单有变化，请查看最新进度');return updateLessons(id)}
+    if(!roster.length){toast('名单有变化，请查看最新进度');return updateLessons(id,'follow')}
     panel('下一课的前 3 分钟',`<h3>${esc(l.point)} · ${roster.length} 人</h3>
       <p>三轮后最近一次答错或没把握但答对的同学会收到回练。其余同学可跟随投屏口头作答。</p>
       <details><summary>核对名单</summary>${roster.map(p=>`<p>${esc(p.name)} · ${esc(p.no)}　${esc(p.signal)}</p>`).join('')}</details>
@@ -158,7 +159,7 @@ async function warmupEditor(id){
     f.onsubmit=async e=>{
       e.preventDefault();if(f.busy||b.disabled)return;f.busy=true;
       try{const result=await postJSON(lessonUrl(id,'/warmup'),{...Object.fromEntries(new FormData(f)),verify:Object.fromEntries(['q','a','tip'].map(k=>[k,f.elements['v'+k].value])),uids:roster.map(p=>p.uid)});
-        if(session===S){toast('已为 '+result.count+' 人安排回练');updateLessons(id)}
+        if(session===S){toast('已为 '+result.count+' 人安排回练');updateLessons(id,'follow')}
       }catch(err){toast(err.message)}finally{f.busy=false}
     };
   }catch(e){toast(e.message)}

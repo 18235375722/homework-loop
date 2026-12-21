@@ -297,8 +297,17 @@ def register(app, need, static):
         people, points = matrix(tid)
         with closing(db.conn()) as c:
             lessons = [dict(r) for r in c.execute(
-                "SELECT l.id,l.point,l.title,l.published,coalesce(p.taught,l.published) taught,p.planned,count(*) AS n,sum(t.step>0) AS done FROM v_lessons l "
-                "JOIN targets t ON l.id=t.lesson LEFT JOIN lesson_plans p ON p.lesson=l.id WHERE l.task_id=? GROUP BY l.id ORDER BY l.id DESC",(tid,))]
+                """SELECT l.id,l.point,l.title,l.published,coalesce(p.taught,l.published) taught,p.planned,
+                          count(*) n,sum(t.step>0) done,sum(t.step>=3) completed,
+                          sum((t.step BETWEEN 1 AND 2 OR i.warmup IS NOT NULL) AND t.due<=?) due,
+                          sum(t.step>=3 AND i.warmup IS NULL AND
+                              (a.correct=0 OR coalesce(s.confidence,'')='guess')) eligible
+                   FROM v_lessons l JOIN targets t ON l.id=t.lesson
+                   LEFT JOIN lesson_plans p ON p.lesson=l.id
+                   LEFT JOIN invitations i ON i.lesson=l.id AND i.uid=t.uid AND i.step=t.step
+                   LEFT JOIN practices a ON a.lesson=l.id AND a.uid=t.uid AND a.step=t.step-1
+                   LEFT JOIN practice_signals s ON s.practice=a.id
+                   WHERE l.task_id=? GROUP BY l.id ORDER BY l.id DESC""",(date.today().isoformat(),tid))]
             history = c.execute(
                 "SELECT l.id,l.point FROM v_lessons l JOIN v_tasks t ON l.task_id=t.id "
                 "WHERE t.subject=(SELECT subject FROM v_tasks WHERE id=?) AND t.paper!='' "

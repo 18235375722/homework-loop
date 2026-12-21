@@ -36,6 +36,10 @@ class Retention(unittest.TestCase):
     def start(self):
         self.assertEqual(self.teacher.post(self.url+'/start').status_code,200)
 
+    def summary(self):
+        lessons=self.teacher.get(f'/api/studio/{self.tid}').json()['lessons']
+        return next(l for l in lessons if l['id']==self.lid)
+
     def test_prepare_and_export(self):
         db.init()
         self.assertEqual(self.student.get('/api/growth').json()['tasks'],[])
@@ -70,6 +74,8 @@ class Retention(unittest.TestCase):
         paper=dict(rows=[dict(uid=2,step=0,correct=False,confidence='sure')])
         self.assertEqual(self.teacher.post(self.url+'/paper',json=paper).status_code,200)
         self.assertEqual(self.task()['signal'],'自信答错')
+        row=self.summary()
+        self.assertEqual((row['done'],row['completed'],row['due'],row['eligible']),(1,0,0,0))
         self.assertEqual(self.task()['due'],str(self.day+timedelta(days=1)))
         pid=self.lesson()['people'][0]['history'][0]['id']
         self.teacher.post(self.url+'/review',json=dict(id=pid,correct=True))
@@ -90,11 +96,14 @@ class Retention(unittest.TestCase):
                 return res.json()
             day(0)
             self.assertEqual(answer(0,'1','guess')['due'],day(2))
+            self.assertEqual(self.summary()['due'],1)
             self.assertEqual(answer(1,'4','sure')['due'],day(6))
             answer(2,'0','sure')
             self.assertEqual(self.task()['signal'],'自信答错')
             progress=self.teacher.get('/api/retention').json()['lessons'][0]
             self.assertEqual((progress['due'],progress['eligible'],progress['relapse']),(1,1,1))
+            row=self.summary()
+            self.assertEqual((row['n'],row['done'],row['completed'],row['due'],row['eligible']),(2,1,1,0,1))
             warm=dict(q='回练甲',a='6',tip='讲解',due=day(6),uids=[2],
                       verify=dict(q='延时题乙',a='8',tip='验证方法'))
             route=self.url+'/warmup'
@@ -102,6 +111,8 @@ class Retention(unittest.TestCase):
             self.assertEqual(self.teacher.post(route,json={**warm,'uids':[3]}).status_code,409)
             res=self.teacher.post(route,json=warm)
             self.assertEqual(res.json()['count'],1)
+            row=self.summary()
+            self.assertEqual((row['due'],row['eligible']),(1,0))
             self.assertEqual(self.teacher.post(route,json=warm).status_code,409)
             other=self.teacher.post(self.endpoint,json=self.body).json()['id']
             deck=self.teacher.get(f'/api/lesson/{other}/slides?include=true').text

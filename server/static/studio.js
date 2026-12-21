@@ -1,5 +1,5 @@
 /* 讲评工作台。使用主页面的登录态与 API，不缓存学生信息到浏览器。 */
-const views = [['studio','讲评台'],['recall','抗遗忘'],['all','提交'],['todo','待处理'],['students','学生'],['quality','批改质量'],['week','教学周报']];
+
 const levels=['基础','巩固','挑战','第一次复测','第二次复测'];
 const stages=['当堂练习','第一次复测','第二次复测'];
 const postJSON=(path,data)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -10,40 +10,214 @@ function scoreText(s){
   const b=s.bounds;
   return s.status==='check' ? (b?.pending?b.low+'–'+b.high:'待核定') : s.score;
 }
+// 侧栏和移动端共用入口及权限判断。
+const teachingLinks=[
+  ['studio','工作台','home'],['all','作业提交','tray'],['todo','待处理','verify'],
+  ['lessons','备课与授课','screen'],['recall','抗遗忘追踪','seed']
+];
+const classLinks=[['class','我的班级','group'],['students','学生名单','person'],['quality','批改质量','audit'],['week','教学周报','bars']];
+const pendingSubs=()=>S.state.subs.filter(s=>['check','error','blur'].includes(s.status));
+function navEntry([key,name,glyph],mobile=false){
+  const n=key==='todo'||(mobile&&key==='all')?pendingSubs().length:0;
+  const selected=S.tab===key||mobile&&(key==='more'?classLinks.some(([k])=>k===S.tab):key==='all'&&S.tab==='todo');
+  return `<button class="navItem" ${selected?'aria-current="page"':''} onclick="${key==='more'?'teacherMenu()':`goDesk('${key}')`}">
+    ${icon(glyph)}<span>${name}</span>${n?`<b>${n}</b>`:''}</button>`;
+}
+function goDesk(tab){
+  if($('modal').dataset.kind==='teacherMenu')closeModal();
+  setTab(tab);window.scrollTo(0,0);
+}
+function deskTools(){
+  const admin=S.state.view?.admin;
+  return `<button class="navItem" onclick="closeModal();openLottery()"><span class="rollIcon">${icon('draw')}</span>随机点名</button>
+    ${admin?`<button class="navItem" onclick="closeModal();manageTeachers()">${icon('staff')}学科教师</button>
+    <button class="navItem" onclick="closeModal();openAccountModal()">${icon('person')}学生账号</button>`:''}
+    ${S.state.models?.length?`<button class="navItem" onclick="gradeOptions()">${icon('sliders')}批改设置</button>`:''}`;
+}
+function teacherMenu(){
+  panel('更多功能',`<div class="moreLinks">${classLinks.map(x=>navEntry(x)).join('')}${deskTools()}</div>`,'teacherMenu');
+}
+function teacherProfile(){
+  panel('教师账号',`<p>${esc(S.name)}　${esc(S.state.username)}</p>
+    <div class="row"><button class="btn" onclick="closeModal();openPwdModal()">修改密码</button>
+    <button class="btn" onclick="logout()">退出登录</button></div>`,'teacherMenu');
+}
+function gradeOptions(){
+  const st=S.state;
+  panel('批改设置',`<label class="f"><span>批改方式</span><select id="gradeChoice">
+    ${st.models.map(m=>`<option value="${esc(m.id)}" ${m.id===st.grade_model?'selected':''}>${esc(m.label)}</option>`).join('')}
+    </select></label><p class="muted">切换后只对新提交的作业生效。</p>
+    <button class="btn red" onclick="setGradeModel($('gradeChoice').value);closeModal()">保存设置</button>`,'teacherMenu');
+}
 function teacherNav(){
-  const subs=S.state.subs||[], n=subs.filter(s=>['check','error','blur'].includes(s.status)).length;
-  return `<nav class="deskNav" aria-label="教师工作区">${views.map(([key,title])=>`<button class="${S.tab===key?'selected':''}" onclick="setTab('${key}')">${title}${key==='todo'&&n?' '+n:''}</button>`).join('')}</nav>`;
+  const dock=[teachingLinks[0],['all','作业','tray'],['lessons','备课授课','screen'],['recall','抗遗忘','seed'],['more','更多','more']];
+  return `<aside class="sideRail"><nav aria-label="教师工作区">
+    <h4>教学</h4>${teachingLinks.map(x=>navEntry(x)).join('')}
+    <h4>学情与班级</h4>${classLinks.map(x=>navEntry(x)).join('')}
+    <h4>工具与管理</h4>${deskTools()}</nav></aside>
+    <nav class="mobileDock" aria-label="移动工作区">${dock.map(x=>navEntry(x,true)).join('')}</nav>`;
+}
+function roomBar(){
+  const v=S.state.view;
+  return `<header class="teacherBar"><button class="logo" aria-label="知芽教师工作台" onclick="goDesk('studio')">${brand}<small>教师端</small></button>
+    <div class="scopeBar">
+    ${v?`<label class="scopePick">${icon('group')}<select aria-label="切换班级" onchange="chooseRoom(Number(this.value))">
+      ${v.classes.map(c=>`<option value="${c.id}" ${v.room===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select>${icon('down')}</label>
+      ${v.admin?`<label class="scopePick"><select aria-label="切换学科" onchange="chooseRoom(${v.room},this.value)"><option value="">全部学科</option>
+      ${v.subjects.map(p=>`<option ${v.subject===p?'selected':''}>${esc(p)}</option>`).join('')}</select>${icon('down')}</label>`:`<b>${esc(v.subject)}</b>`}`:''}
+      <span class="scopeSize">${S.state.students.length} 名学生</span><div class="spacer"></div>
+      <span class="tutorSlot"></span>
+      <button class="rollShortcut" onclick="openLottery()" aria-label="随机点名">${icon('draw')}<span>随机点名</span></button>
+      <button class="profileBtn" aria-label="教师账号与退出" onclick="teacherProfile()"><i>${esc(Array.from(S.name||'师')[0])}</i><span>${esc(S.name)}</span>${icon('down')}</button>
+    </div></header>`;
+}
+function deskHeading(){
+  const {task:t,tasks}=S.state;
+  const scoped=['studio','all','todo','lessons','quality','class','students'].includes(S.tab);
+  const title=[...teachingLinks,...classLinks].find(([k])=>k===S.tab)?.[1];
+  const rawTitle=t?.title.replace(/^【模拟】/,'').trim()||'';
+  const prefix=t?.subject+' · ';
+  const taskTitle=rawTitle.startsWith(prefix)?rawTitle.slice(prefix.length):rawTitle;
+  const showTools=!!t&&['studio','all','todo','lessons'].includes(S.tab);
+  const options=tasks.map(x=>`<option value="${x.id}" ${x.id===t?.id?'selected':''}>${esc(x.title)}</option>`).join('');
+  return `<div class="deskHeading"><div class="headingText">
+     ${scoped&&t?`<div class="taskName"><label><h1>${esc(taskTitle||t.title)}</h1>
+      ${tasks.length>1?`${icon('down')}<select aria-label="切换作业" onchange="switchTask(this.value)">${options}</select>`:''}</label>
+     ${t.paper?'<span class="demoFlag" title="模拟文字测验，复测记录仅供演示">模拟数据</span>':''}</div>
+     <div class="taskMeta">${t.subject?`<span>${esc(t.subject)}</span>`:''}<span>提交码 <b>${esc(t.code)}</b></span><span>${t.deadline?'截止 '+esc(t.deadline.replace('T',' ')):'未设截止时间'}</span></div>`:
+     `<h1>${S.tab==='studio'?'教学工作台':title}</h1>`}</div>
+    ${showTools?`<div class="taskButtons">
+      <button class="btn" onclick="openTaskModal()">${icon('plus')}新建作业</button>
+      ${t?`<button class="btn red" onclick="openBatch()">${icon('camera')}批量收卷</button>`:''}
+      <button class="btn refreshDesk" title="刷新当前作业" aria-label="刷新当前作业" onclick="refreshState()">${icon('refresh')}</button></div>`:''}
+    </div>`;
+}
+function submissionsPanel(){
+  const todo=S.tab==='todo', rows=todo?pendingSubs():S.state.subs;
+  const buttons=[['all','全部提交',S.state.subs.length],['todo','待处理',pendingSubs().length]];
+  return `<div class="submissionHead"><div class="subSwitch">${buttons.map(([key,name,n])=>`<button aria-pressed="${key===S.tab}" onclick="goDesk('${key}')">${name} ${n}</button>`).join('')}</div>
+    <button class="quietLink" onclick="goDesk('lessons')">备课与授课 ${icon('arrow')}</button></div>
+    ${rows.length?listView(rows):`<section class="card empty"><h3>${todo?'已没有待处理的提交':'还没有收到作业'}</h3>
+      <p>${todo?'需要核定、重拍或重新处理的作业会出现在这里。':'学生可以在线提交，老师也可以批量上传纸质作业。'}</p>
+      <button class="btn" onclick="${todo?"goDesk('studio')":S.tid?'openBatch()':'openTaskModal()'}">${todo?'返回工作台':S.tid?'批量收卷':'新建作业'}</button></section>`}`;
+}
+// 装饰画不参与交互，随容器缩放，不加载外部资源。
+function bookArt(){
+  return `<svg class="bookArt" aria-hidden="true" viewBox="0 0 370 205" fill="none">
+    <defs>
+      <linearGradient id="pagesL" x2=".9" y2=".4"><stop stop-color="#faffec"/><stop offset=".72" stop-color="#fafaea"/><stop offset="1" stop-color="#bddfc7"/></linearGradient>
+      <linearGradient id="pagesR" x2="1" y2=".24"><stop stop-color="#a2d7ba"/><stop offset=".24" stop-color="#e7f7d5"/><stop offset="1" stop-color="#fffbe3"/></linearGradient>
+      <linearGradient id="leafHi" x2=".35" y2="1"><stop stop-color="#ecffae"/><stop offset="1" stop-color="#77da95"/></linearGradient>
+      <linearGradient id="leafLo" x2="1" y2=".3"><stop stop-color="#63d89a"/><stop offset="1" stop-color="#0a916b"/></linearGradient>
+    </defs>
+    <circle cx="194" cy="117" r="104" fill="#8ddf9a" opacity=".1"/>
+    <g stroke="#d9ffba" opacity=".25"><circle cx="194" cy="117" r="123"/><ellipse cx="195" cy="118" rx="179" ry="49" transform="rotate(-19 195 118)" stroke-dasharray="3 5"/></g>
+    <ellipse cx="192" cy="180" rx="128" ry="12" fill="#053629" opacity=".32"/>
+    <path fill="#064d40" d="m45 144 51-40 93 12 95-10 53 43-3 9-137 29-15-1-136-32z"/>
+    <path fill="#9cdda2" d="m46 144 47-41 96 13 96-10 52 42-139 31-18-1z"/>
+    <path fill="#7eb5a0" d="m60 141 24-30 106 29 106-28 25 35-130 29-131-27z"/>
+    <path fill="#d8e9ce" d="m58 138 30-40 102 23 104-17 29 40-132 29-133-28z"/>
+    <path fill="#99c2ae" d="m59 139 26-35 105 21 108-15 24 35c-58-1-101 8-131 28-40-22-83-28-132-34"/>
+    <path fill="url(#pagesL)" d="m62 134 32-44c39 0 77 13 96 33l1 49c-33-23-78-36-129-38"/>
+    <path fill="url(#pagesR)" d="m191 172-1-49c26-24 58-31 99-26l29 43c-55-6-93 8-127 32"/>
+    <path d="M191 171c16-27 44-46 87-51l-11-30c-33 0-60 12-77 33" fill="#effdd8" opacity=".48"/>
+    <g stroke="#68a887" stroke-width="2" stroke-linecap="round" opacity=".43"><path d="M99 107q31 2 64 19m-69-11q36 2 64 18m-68-10q30 2 52 11m72-6q29-15 63-16m-59 23q33-14 65-15m-41 14q25-7 46-6"/></g>
+    <path fill="#f2b448" d="M246 147q8-3 17-4l9 24-9-2-5 7z"/>
+    <path d="M191 141q-10-42 8-73m-10 45q-6-22-25-32" stroke="#368b59" stroke-width="5" stroke-linecap="round"/>
+    <path fill="url(#leafLo)" d="M185 96c-43 6-62-12-65-43 40-2 65 13 65 43"/>
+    <path fill="url(#leafHi)" d="M120 53c32 6 51 22 65 43-43 6-62-12-65-43"/>
+    <path fill="url(#leafHi)" d="M192 86c-4-36 23-58 72-61-4 48-34 67-72 61"/>
+    <path fill="url(#leafLo)" d="M192 86q30-41 72-61c-4 48-34 67-72 61"/>
+    <path fill="#ffdb82" d="m98 27 3 11 10 3-10 3-3 11-3-11-10-3 10-3zM289 62l2 8 8 2-8 2-2 8-2-8-8-2 8-2z"/>
+    <circle cx="68" cy="86" r="3" fill="#ebffc2"/><circle cx="322" cy="92" r="3.5" fill="#d5ee85"/>
+  </svg>`;
+}
+function sequence(d){
+  const subs=S.state.subs, submitted=new Set(subs.map(x=>x.no)).size;
+  const n=S.state.students.length, todo=pendingSubs().length, p=d.points[0];
+  const processing=subs.filter(x=>x.status==='grading'||x.verify==='pending').length;
+  const l=d.lessons, draft=l.find(x=>!x.taught), active=l.find(x=>x.taught&&x.done<x.n);
+  const due=l.find(x=>x.due), atRisk=l.find(x=>x.eligible), taught=l.find(x=>x.taught);
+  const dueCount=l.reduce((sum,x)=>sum+x.due,0);
+  const next=l.find(x=>x.completed<x.n&&x.taught)||taught;
+  const review="goDesk('todo')", showAll="goDesk('all')", courses="goDesk('lessons')", recall="goDesk('recall')";
+  const enter=(x,page='course')=>`openLesson(${x.id},false,'${page}')`;
+  const first=S.tid?submitted?showAll:'openBatch()':'openTaskModal()';
+  const start='compose(0)';
+  const steps=[
+    ['收卷',S.tid?submitted+' / '+n+' 人':'待建作业',first,submitted>0&&submitted>=n],
+    ['批改',todo?todo+' 份待处理':processing?processing+' 份处理中':d.people.length+' 人定稿',todo?review:showAll,d.people.length&&!todo&&!processing],
+    ['备课',l.length?l.length+' 节课':d.points.length+' 个考点',courses,l.length],
+    ['授课',taught?l.filter(x=>x.taught).length+' 节开课':'待开课',draft?enter(draft):active?enter(active):taught?enter(taught):courses,!!taught],
+    ['复测',dueCount?dueCount+' 人次到期':atRisk?'待回练':taught?'查看进度':'未开始',due?enter(due,'paper'):atRisk?enter(atRisk,'follow'):recall,false]
+  ];
+  let nextAction;
+  if(!S.tid)nextAction=[0,'先布置一份作业','设置学科和截止时间，学生在线提交或由老师拍照收卷。','新建作业',first];
+  else if(!n)nextAction=[0,'班级还没有学生',S.state.view?.admin?'创建学生账号后，就可以按学号收卷。':'请联系管理教师添加学生。',S.state.view?.admin?'管理账号':'我的班级',S.state.view?.admin?'openAccountModal()':"goDesk('class')"];
+  else if(todo)nextAction=[1,`${todo} 份提交需要核对`,d.quality.pending?`其中有 ${d.quality.pending} 道题待核定。请查看原卷，再确认结果。`:'请核对提交状态，处理拍摄不清或批改异常的作业。','去处理',review];
+  else if(!submitted)nextAction=[0,'开始收卷','可以拍照批量收卷，也可以让学生用提交码交作业。','批量收卷',first];
+  else if(!p&&!l.length)nextAction=[1,processing?'正在批改作业':'查看提交情况','定稿后，这里会按出错人数列出建议讲解的考点。','查看提交',showAll];
+  else if(draft)nextAction=[3,`准备授课 · ${draft.point}`,`计划 ${draft.planned} 授课。核对课件后，开课并发送当堂练习。`,'课件与开课',enter(draft)];
+  else if(due)nextAction=[4,`${due.point} · 复测到期`,`${due.due} 人到期未交。可以打印练习，收卷后登记结果。`,'登记复测',enter(due,'paper')];
+  else if(atRisk)nextAction=[4,`下一课的前 3 分钟`,`${atRisk.point} 有 ${atRisk.eligible} 人需要回练。换一道题，再检验一次。`,'安排回练',`warmupEditor(${atRisk.id})`];
+  else if(active)nextAction=[3,`收取当堂练习`,`${active.point} 已收 ${active.done} / ${active.n} 份。纸笔结果请在这里登记。`,'登记结果',enter(active,'paper'),'打开课件',enter(active)];
+  else if(next)nextAction=[4,`${next.point} · 课后跟进`,`${next.n} 名学生中，${next.completed} 人已完成三轮练习。查看每名学生的作答变化。`,'查看进度',enter(next,'follow')];
+  else nextAction=[2,p.wrong?`优先讲评 · ${p.point}`:'准备拓展练习',p.wrong?`${p.affected} 人在这个考点出错，主要错因是${p.cause}。`:'已定稿题目全部答对，可以选择考点准备挑战题。','备课与生成 PPT',start,'讲评提纲','openPrint()'];
+  const [stage,title,note,label,action,other,link]=nextAction;
+  return `<section class="journey">
+    <div class="nextAction">${bookArt()}<div class="focusText"><div class="field-label"><i></i>下一步　/　${steps[stage][0]}</div>
+      <h2>${esc(title)}</h2><p>${esc(note)}</p><div class="row"><button class="btn" onclick="${action}">${label} ${icon('arrow')}</button>
+      ${other?`<button class="glass" onclick="${link}">${other}</button>`:''}</div></div></div>
+    <nav class="journeySteps" aria-label="本次作业教学进度">${steps.map(([name,count,onclick,done],i)=>`<button class="phase ${stage===i?'current':done?'passed':''}" onclick="${onclick}" ${stage===i?'aria-current="step"':''}>
+      <i>${done&&stage!==i?icon('check'):i+1}</i><span><b>${name}</b><small>${count}</small></span></button>`).join('')}</nav>
+  </section>`;
+}
+function topicList(d,all){
+  const points=all?d.points:d.points.slice(0,4);
+  return `<section class="card topicList"><div class="panelTitle">${icon('bars')}<h3>${all?'选择备课考点':'本次易错考点'}</h3><div class="spacer"></div>
+    ${S.tid?`<button class="quietLink" onclick="openPrint()">${icon('export')}讲评提纲</button>`:''}</div>
+    ${points.length?`<div class="topicLabels"><span>考点 / 错因</span><span>错误率</span><span>出错人数</span><span></span></div>
+      ${points.map((p,i)=>`<div class="topicItem"><span><b>${esc(p.point)}</b><small>${p.wrong?esc(p.cause):'全部答对'}</small></span>
+        <span class="pointRate">${rate(p.rate)}<i><em style="width:${p.rate}%"></em></i></span><span>${p.affected} 人</span>
+        <button class="btn sm line" aria-label="为${esc(p.point)}备课" onclick="compose(${i})">备课</button></div>`).join('')}
+      ${!all&&points.length<d.points.length?`<button class="quietLink" onclick="goDesk('lessons')">全部 ${d.points.length} 个考点 ${icon('arrow')}</button>`:''}`:
+    '<p class="deskBlank">有定稿结果后，可以从这里选择考点、核对例题和生成 PPT。</p>'}</section>`;
+}
+function courseList(d,all){
+  const list=all?d.lessons:d.lessons.slice(0,3);
+  return `<section class="card courseList"><div class="panelTitle">${icon('screen')}<h3>本次讲评课</h3>
+    <div class="spacer"></div>${all?`<button class="quietLink" onclick="goDesk('recall')">全部授课进度 ${icon('arrow')}</button>`:`<button class="quietLink" onclick="goDesk('lessons')">备课与授课 ${icon('arrow')}</button>`}</div>
+    ${list.map(l=>{
+      const status=!l.taught?'已备课':l.due?'复测到期':l.eligible?'待回练':l.done<l.n?'已开课':l.completed===l.n?'三轮完成':'复测中';
+      return `<div class="courseCard"><button class="courseOpen" onclick="openLesson(${l.id})"><b>${esc(l.point)}</b>
+        <small>${!l.taught?'计划 '+esc(l.planned):l.due?l.due+' 人到期':l.eligible?l.eligible+' 人需回练':l.done<l.n?`当堂已交 ${l.done}/${l.n}`:`三轮已交 ${l.completed}/${l.n}`}</small></button>
+        <span class="tag ${l.due||l.eligible?'warn':'green'}">${status}</span>
+        <button class="courseGo" onclick="openLesson(${l.id})" aria-label="查看${esc(l.point)}讲评课">${icon('right')}</button>
+        ${all?`<div class="courseButtons">
+          <a href="/api/lesson/${l.id}/slides.pptx" download class="quietLink">${icon('export')}下载 PPT</a>
+          <button class="quietLink" onclick="openLesson(${l.id})">${l.taught?'授课投屏':'查看并开课'}</button>
+          ${l.taught?`<button class="quietLink" onclick="openLesson(${l.id},false,'paper')">登记结果</button>
+          <button class="quietLink" onclick="openLesson(${l.id},false,'follow')">复测跟进</button>`:''}</div>`:''}</div>`;
+    }).join('')||`<div class="deskBlank">${d.points.length?'选一个考点开始备课。保存后，可在这里下载 PPT、开课和登记练习。':'讲评课会在备课保存后显示。'}
+    ${d.points.length?`<button class="quietLink" onclick="compose(0)">${icon('plus')}备第一节课</button>`:''}</div>`}
+    ${!all?`<button class="recallEntry" onclick="goDesk('recall')"><i>${icon('seed')}</i><span><b>抗遗忘追踪</b><small>跨作业查看复测与课前回练</small></span>${icon('right')}</button>`:''}
+    ${d.example&&S.state.task?.paper?`<button class="quietLink sampleLink" onclick="openLesson(${d.example.id},true)">${icon('bars')}三轮模拟结果 · ${esc(d.example.point)}</button>`:''}
+    </section>`;
 }
 function lessonPanel(){
   if(S.tab==='recall')return recallHome();
-  if (!S.desk) {
-    if (!S.deskError) setTimeout(loadDesk,0);
+  if(!S.desk){
+    if(!S.deskError)setTimeout(loadDesk,0);
     return `<div class="card empty">${S.deskError?'读取失败 <button class="btn" onclick="loadDesk()">重试</button>':'正在整理教学记录…'}</div>`;
   }
   const d=S.desk;
-  if(S.tab==='week') return weekView(d.week);
-  if(S.tab==='quality') return qualityView(d.quality);
-  const p=d.points[0], q=d.quality, todo=d.queue.length;
-  return `<div class="deskGrid">
-    <section class="feature">
-      <div class="field-label"><i></i> ${p?.wrong?'建议优先讲评':'今日讲评'}</div>
-      <h2>${p?.wrong?esc(p.point):p?'本次定稿题目全部答对':'从一份作业开始'}</h2>
-      <p>${p?.wrong?`${p.affected} 人在此出错，主要错因是${esc(p.cause)}。<br>从匿名错题备课，发分层练习，跟进两轮复测。`:p?'可以选择考点，布置一道拓展练习。':'老师可直接拍摄纸质作业，批量匹配学生。<br>作业定稿后，这里会推荐需要讲解的考点。'}</p>
-      <div class="row"><button class="btn" onclick="${p?'compose(0)':S.tid?'openBatch()':'openTaskModal()'}">${p?'备课与生成 PPT':S.tid?'开始收卷':'新建作业'} ${icon('arrow')}</button>
-      ${p?'<button class="glass" onclick="openPrint()">讲评提纲</button>':''}</div>
-      <div class="orbit" style="--sweep:${(p?.rate||0)*3.6}deg">${p?`<b>${p.rate}%</b><small>考点错误率</small>`:icon('seed')}</div>
-    </section>
-    <section class="card deskSide">
-      <div class="row"><h3>批改进度</h3><div class="spacer"></div><button class="subtle" onclick="refreshState()">刷新</button></div>
-      <button onclick="setTab('all')"><span>已定稿人数</span><b>${d.people.length} / ${S.state.students.length}</b></button>
-      <button onclick="setTab('todo')"><span>待核定题目</span><b class="amber">${q.pending} 题 ›</b></button>
-      <button onclick="setTab('quality')"><span>${todo?'处理中 · 含排队':'抽检一致率'}</span><b>${todo?todo+' 份':rate(q.agreement)} ›</b></button>
-    </section></div>
-    <button class="reviewLink" onclick="setTab('recall')"><span>${icon('seed')} 抗遗忘 · 下一课的前 3 分钟</span><span>查看授课和复习进度 ›</span></button>
-    ${d.example&&S.state.task?.paper?`<button class="reviewLink" onclick="openLesson(${d.example.id},true)"><span>${icon('seed')} 同组纠错追踪 · ${esc(d.example.point)}</span><span>查看三轮模拟结果 →</span></button>`:''}
-    ${d.lessons.length?`<section class="card lessons"><div class="row"><h3>讲评与复测</h3><span class="muted">可直接登记纸笔结果</span></div>
-    ${d.lessons.map(l=>`<button class="lessonRow" onclick="openLesson(${l.id})"><span><b>${esc(l.point)}</b><small>${l.taught?'已开课 '+esc(l.taught):'待上课 '+esc(l.planned)}</small></span><progress value="${l.done}" max="${l.n}"></progress><span>${l.taught?"当堂 "+l.done+"/"+l.n:"下载课件"}　›</span></button>`).join('')}</section>`:''}
-    ${heatView(d)}`;
+  if(S.tab==='week')return weekView(d.week);
+  if(S.tab==='quality')return qualityView(d.quality);
+  const all=S.tab==='lessons';
+  return `${all?'':sequence(d)}
+    <div class="deskGrid">${topicList(d,all)}${courseList(d,all)}</div>
+    ${d.points.length?`<details class="card heatFold" ontoggle="if(this.open&&!this.querySelector('.heat'))this.insertAdjacentHTML('beforeend',heatView(S.desk))">
+      <summary>${icon('grid')}知识点热力图 <small>${d.people.length} 人 · ${d.points.length} 个考点</small>${icon('down')}</summary></details>`:''}`;
 }
 async function loadDesk(){
   const session=S,tid=S.tid,version=S.deskVersion||0;
@@ -55,7 +229,7 @@ async function loadDesk(){
     S.desk=d;S.deskAt=Date.now();S.deskError=false;
   }catch(e){session.deskError=true;toast(e.message)}
   finally{if(session.loadingDesk===version) session.loadingDesk=null}
-  if(S===session&&['studio','quality','week'].includes(S.tab)){
+  if(S===session&&['studio','lessons','quality','week'].includes(S.tab)){
     const view=$('deskView');
     if(view)view.innerHTML=lessonPanel();else render();
   }
@@ -64,7 +238,7 @@ function clearDesk(){
   S.desk=null;S.deskError=false;S.deskVersion=(S.deskVersion||0)+1;
 }
 function heatView(d){
-  return `<section class="card heat"><div class="row"><h3>知识点热力图</h3><div class="spacer"></div>
+  return `<section class="heat"><div class="row">
     <div class="legend"><span>全对</span><span>部分答对</span><span>全错</span><span>无记录</span></div></div>
     <p class="muted">每人最近一次有效提交，待核定及复核中暂不统计 · 格内为答对数 / 总题数。点考点备课，点格子查看原卷。</p>
     ${d.points.length?`<div class="heatScroll" tabindex="0"><table><thead><tr><th>学生</th>
@@ -296,11 +470,12 @@ function followUp(l,due){
     ${line('最近一次仍答错',retry)}${line('原来出错，最近答对',recovered)}${line('到期未交',due)}</details>`;
 }
 async function reviewPractice(id,correct){
+  if(paperCount())return toast('请先保存纸笔登记');
   if(!confirm('确认改为“'+(correct?'答对':'答错')+'”？将保留本次改判记录。'))return;
   const lid=lesson.id;
   try{
     await postJSON('/api/lesson/'+lid+'/review',{id,correct});
-    updateLessons(lid);
+    updateLessons(lid,'review');
   }catch(e){toast(e.message)}
 }
 function matched(l,step){
@@ -309,8 +484,34 @@ function matched(l,step){
   return {n:group.length,affected:missed.length,corrected:missed.filter(s=>s.history[step].correct).length,
     hits:group.filter(s=>s.history[step].correct).length};
 }
+function lessonPane(name){
+  const root=$('modal');
+  for(const el of root.querySelectorAll('[data-pane]'))el.hidden=el.dataset.pane!==name;
+  for(const b of root.querySelectorAll('[data-page]'))b.setAttribute('aria-pressed',String(b.dataset.page===name));
+  $('mask').scrollTop=0;
+}
+function paperCount(){
+  const f=$('paperForm');
+  if(!f)return 0;
+  const n=Array.from(f.querySelectorAll('select')).filter(s=>s.value).length;
+  if($('savePaper'))$('savePaper').textContent=n?'保存 '+n+' 人':'保存登记';
+  return n;
+}
+function filterLesson(input){
+  const q=input.value.trim().toLowerCase();
+  const pane=input.closest('[data-pane]');
+  let n=0;
+  for(const row of pane.querySelectorAll('.lessonRow')){
+    row.hidden=!row.firstElementChild.textContent.toLowerCase().includes(q);
+    if(!row.hidden)n++;
+  }
+  pane.querySelector('.noMatch').hidden=n>0;
+}
+function lessonSearch(){
+  return `<input class="lessonSearch" type="text" placeholder="搜索姓名或学号" aria-label="搜索姓名或学号" oninput="filterLesson(this)"><p class="muted noMatch" hidden>没有匹配的学生</p>`;
+}
 let lesson=null;
-async function openLesson(id,showChart=false){
+async function openLesson(id,showChart=false,page='course'){
   const session=S;
   panel('讲评课','<div class="empty" id="lessonLoading">正在读取练习记录…</div>');
   const placeholder=$('lessonLoading');
@@ -320,39 +521,52 @@ async function openLesson(id,showChart=false){
     lesson=l;
     const today=l.today;
     const due=l.people.filter(p=>l.taught&&(p.step<3||p.warmup)&&p.due<=today);
-    panel(l.point+' · 讲评课',`${lessonHeader(l)}<div class="row">
-      <button class="btn" onclick="printLesson()">${l.taught?'打印到期练习':'打印当堂练习'}</button>
-      <button class="btn" onclick="project(4)">匿名追踪图</button>
-      <button class="btn" onclick="openLesson(${id})">刷新结果</button>
-      ${due.length?'<button class="btn" onclick="document.getElementById(\'paperForm\').scrollIntoView()">登记纸笔结果</button>':''}</div>
-      ${recovery(l)}
+    const sections=[['course','课件与授课'],['paper','纸笔登记'],['review','作答核对'],['follow','复测跟进']];
+    const answers=l.people.reduce((n,p)=>n+p.history.length,0);
+    panel(l.point+' · 讲评课',`
+      ${l.taught?`<nav class="lessonTabs" aria-label="讲评课操作">${sections.map(([key,title])=>`<button data-page="${key}" onclick="lessonPane('${key}')">${title}</button>`).join('')}</nav>`:''}
+      <section data-pane="course">${lessonHeader(l)}
+      <div class="row"><button class="btn" onclick="printLesson()">${l.taught?'打印到期练习':'打印当堂练习'}</button>
+      ${l.taught?`<button class="btn" onclick="lessonPane('paper')">纸笔登记 · ${due.length} 人</button>`:''}</div>
+      <h3 class="sectionTitle">讲解要点</h3>
       <p>${esc(l.guide)}</p>
       <details><summary>查看分层与复测题目</summary>${l.cards.map((c,i)=>`<div class="advice"><b>${levels[i]}</b>　${esc(c.q)}<p>参考答案　${esc(c.a)}</p></div>`).join('')}</details>
-      <div ${l.taught?'':'style="display:none"'}><div class="rounds">${stages.map((name,i)=>{
+      </section>
+      <section data-pane="follow">
+      <div class="row"><h3>三轮练习</h3><div class="spacer"></div><button class="btn sm" onclick="project(4)">匿名追踪图</button></div>
+      <div class="rounds">${stages.map((name,i)=>{
         const r=matched(l,i);
         return `<div><small>${name} · 答对 / 已交</small><b>${r.hits} / ${r.n}</b>原错学生答对 ${r.corrected}/${r.affected}</div>`;
       }).join('')}</div>
       <p class="muted">原错学生指发布时该考点有错题、且本轮已作答的人。各轮题目不同，数据用于跟进。</p>
-      ${followUp(l,due)}
-      <details class="practiceReview"><summary>核对每人作答与改判</summary>
+      ${recovery(l)}${followUp(l,due)}
+      </section>
+      <section data-pane="review">
+        <div class="row"><h3>作答记录 · ${answers} 份</h3><div class="spacer"></div>
+        <button class="btn sm" onclick="if(!paperCount()||confirm('刷新会清除未保存的纸笔登记，继续吗？'))openLesson(${id},false,'review')">刷新结果</button></div>
+        ${answers?lessonSearch():''}
         ${l.people.map(s=>s.history.map(h=>`<div class="lessonRow"><span>${esc(s.name)} · ${esc(s.no)}<small>${stages[h.step]||(cardFor(l,s,h).parent?'延时验证':'课前回练')} · ${h.via} ${signalNames[h.confidence]||''} ${h.reviewed?'· 已改判':''}</small></span>
           <span>${h.via==='纸笔'?'请核对纸质原卷':esc(h.response)}<small>参考　${esc(cardFor(l,s,h).a)}</small></span>
           <button class="btn sm" onclick="reviewPractice(${h.id},${!h.correct})">${h.correct?'对 → 改错':'错 → 改对'}</button></div>`).join('')).join('')||'<p>尚未收到作答</p>'}
-      </details>
-      <form id="paperForm"><div class="row"><h3>纸笔登记 · 今日可录 ${due.length} 人</h3><div class="spacer"></div>
-        ${due.length?'<button class="btn red">保存登记</button>':''}</div>
+      </section>
+      <section data-pane="paper">
+      <form id="paperForm" onchange="paperCount()"><div class="row paperBar"><h3>待录 ${due.length} 人</h3><div class="spacer"></div>
+        ${due.length?'<button type="button" class="btn sm" onclick="printLesson()">打印练习</button><button class="btn red sm" id="savePaper">保存登记</button>':''}</div>
+        ${lessonSearch()}
       ${[...due,...l.people.filter(s=>!due.includes(s))].map(s=>`<div class="lessonRow"><span><b>${esc(s.name)} · ${esc(s.no)}</b>
         <small>${levels[s.level]} · 原答对 ${s.original}/${s.total}</small></span>
         <span>${s.history.map(h=>`<span class="tag ${h.correct?'green':'warn'}" title="${esc(h.at)} ${esc(h.via)}">${h.correct?'对':'错'}</span>`).join(' ')}</span>
-        ${due.includes(s)?`<label>${s.step?(stages[s.step]||(s.delayed?'验证':'回练')):levels[s.level]} <select name="u${s.uid}"><option value="">未录</option><option value="1">答对</option><option value="0">答错</option><option value="1:guess">没把握却答对</option><option value="0:sure">有把握却答错</option></select></label>`:`<span>${s.step>=3&&!s.warmup?s.signal:s.due+' 复测'}</span>`}</div>`).join('')}</form></div>`,'lesson');
+        ${due.includes(s)?`<label>${s.step?(stages[s.step]||(s.delayed?'验证':'回练')):levels[s.level]} <select name="u${s.uid}"><option value="">未录</option><option value="1">答对</option><option value="0">答错</option><option value="1:guess">没把握却答对</option><option value="0:sure">有把握却答错</option></select></label>`:`<span>${s.step>=3&&!s.warmup?s.signal:s.due+' 复测'}</span>`}</div>`).join('')}</form></section>`,'lesson');
+    lessonPane(!l.taught?'course':showChart?'follow':page);
     if(showChart)project(4);
     $('paperForm').onsubmit=async e=>{
-      e.preventDefault();const form=new FormData(e.target);
+      e.preventDefault();if(e.target.busy)return;const form=new FormData(e.target);
       const rows=due.filter(s=>form.get('u'+s.uid)).map(s=>({uid:s.uid,step:s.step,correct:form.get('u'+s.uid).startsWith('1'),confidence:form.get('u'+s.uid).split(':')[1]||''}));
       if(!rows.length)return toast('请至少登记一位学生');
-      try{await postJSON('/api/lesson/'+id+'/paper',{rows});updateLessons(id)}catch(err){toast(err.message)}
+      e.target.busy=true;
+      try{await postJSON('/api/lesson/'+id+'/paper',{rows});if(e.target.isConnected){toast('已登记 '+rows.length+' 人');updateLessons(id,'paper')}}catch(err){toast(err.message)}finally{e.target.busy=false}
     };
-  }catch(e){if(session===S&&$('mask').classList.contains('on')){closeModal();toast(e.message)}}
+  }catch(e){if(session===S&&placeholder.isConnected){closeModal();toast(e.message)}}
 }
 function printLesson(){
   const l=lesson,rows=l.people.filter(s=>!l.taught||((s.step<3||s.warmup)&&s.due<=l.today));
@@ -429,18 +643,6 @@ async function answerGrowth(e,id,step){
     <p>${esc(j.tip||'')}</p>${j.due?`<b>下次复习　${j.due}</b>`:''}<p>短答案按文字或数学等价判定。如有疑问，请老师核对。</p>`);
     loadGrowth();
   }catch(err){toast(err.message)}finally{f.busy=false}
-}
-function roomBar(){
-  const v=S.state.view;
-  if(!v)return '';
-  return `<section class="roomBar">
-    <div class="roomNames">${v.classes.map(c=>`<button aria-pressed="${v.room===c.id}" onclick="chooseRoom(${c.id})">${esc(c.name)}</button>`).join('')}</div>
-    ${v.admin?`<select aria-label="按任教学科查看" onchange="chooseRoom(${v.room},this.value)"><option value="">全部学科</option>
-      ${v.subjects.map(p=>`<option ${v.subject===p?'selected':''}>${esc(p)}</option>`).join('')}</select>`:`<b>${esc(v.subject)}组</b>`}
-    <div class="spacer"></div>
-    <span class="muted">${S.state.students.length} 名学生</span>
-    ${v.admin?`<button class="subtle" onclick="manageTeachers()">学科教师 · ${v.teachers.length}</button>`:''}
-  </section>`;
 }
 async function chooseRoom(room,subject=S.state.view.subject){
   if(S.switching||room===S.state.view.room&&subject===S.state.view.subject)return;
