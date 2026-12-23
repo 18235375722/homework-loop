@@ -1,7 +1,7 @@
 // 批注层与原卷共用坐标系。只把点、颜色和线宽送到服务器。
 async function openInk(sid){
   if($('inkDialog'))return;
-  const teacher=S.role==='teacher', entry=$('inkEntry');
+  const teacher=S.role==='teacher';
   const dialog=document.createElement('dialog');
   dialog.id='inkDialog';
   dialog.dataset.sid=sid;
@@ -17,13 +17,13 @@ async function openInk(sid){
     <button id="inkBack" type="button">‹ 返回</button>
     <strong>${teacher?'卷面批注':'老师批注'}</strong>
     <span id="inkState" role="status">正在读卷…</span>
-    ${teacher?'<button class="btn red" id="inkSave" disabled>保存批注</button>':''}
+    ${teacher?'<button class="btn red" id="inkSave" disabled>发布批注</button>':''}
     </div>
     ${teacher?`<div id="inkTools" hidden>
       <div class="inkGroup">${tools.map(([key,label,path])=>`<button data-tool="${key}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>${label}</button>`).join('')}</div>
       <div class="inkGroup">${Object.keys(colors).map((c,i)=>`<button aria-label="${['红笔','绿笔','蓝笔'][i]}" data-color="${c}" style="--pen:${colors[c]}"></button>`).join('')}
       <select aria-label="笔画粗细" id="inkWidth"><option value="3">细笔</option><option selected value="6">中笔</option><option value="10">粗笔</option></select></div>
-      <div class="inkGroup"><button id="inkUndo">撤销</button><button id="inkRedo">重做</button><button id="inkClear">清空</button></div>
+      <div class="inkGroup"><button id="inkUndo">撤销</button><button id="inkRedo">重做</button><button id="inkClear">清空</button><button id="inkDiscard" hidden>放弃草稿</button></div>
     </div>`:''}
     <div class="inkViewport"><div class="inkPaper" hidden></div></div>
     <div class="inkFoot"><span id="inkHint"></span><button id="inkMinus" aria-label="缩小">−</button><button id="inkFit" title="适合宽度">100%</button><button id="inkPlus" aria-label="放大">＋</button></div>`;
@@ -31,13 +31,12 @@ async function openInk(sid){
   dialog.showModal();
   const view=dialog.querySelector('.inkViewport'), paper=dialog.querySelector('.inkPaper');
   const status=$('inkState'), url='/api/subs/'+sid+'/ink';
-  let dirty=false, busy=false, active=null;
-  function unload(e){
-    if(tabSession.active&&(dirty||active)){e.preventDefault();e.returnValue=''}
-  }
+  let draft=null, active=null;
   function exit(){
-    if(busy||((dirty||active)&&!confirm('还有批注未保存，放弃修改并返回吗？')))return;
-    window.removeEventListener('beforeunload',unload);
+    if(active||draft&&!draft.leave())return;
+    document.removeEventListener('visibilitychange',finishInterrupted,true);
+    window.removeEventListener('pagehide',finishInterrupted,true);
+    if(draft?.has&&$('subScore'))$('subScore').dirty=true;
     dialog.close();
     dialog.remove();
   }
@@ -99,7 +98,8 @@ async function openInk(sid){
   const layer=svgNode('svg',{class:'inkLayer',viewBox:`0 0 1000 ${H}`,preserveAspectRatio:'none'});
   paper.append(layer);
   paper.hidden=false;
-  let marks=data.marks, saved=marks, zoom=1, tool=teacher?'pen':'move', color='red';
+  if(teacher)draft=drafts.editor(sid,'ink',data.draft,data.marks,status,$('inkSave'),$('inkDiscard'));
+  let marks=draft?.value??data.marks, zoom=1, tool=teacher?'pen':'move', color='red';
   const undo=[], redo=[];
   function resize(next){
     const x=(view.scrollLeft+view.clientWidth/2-paper.offsetLeft)/paper.offsetWidth;
@@ -150,12 +150,10 @@ async function openInk(sid){
     if(layer.childElementCount!==marks.length)layer.replaceChildren();
     marks.forEach(strokeNode);
     if(!teacher)return;
-    dirty=marks!==saved;
-    status.textContent=dirty?'有修改未保存':marks.length?'已保存':'未添加笔迹';
+    if(marks!==draft.value)draft.edit(marks);
     $('inkUndo').disabled=!undo.length;
     $('inkRedo').disabled=!redo.length;
     $('inkClear').disabled=!marks.length;
-    $('inkSave').disabled=busy||!dirty;
   }
   renderMarks();
   if(!teacher){
@@ -163,7 +161,6 @@ async function openInk(sid){
     $('inkHint').textContent='可放大查看老师的笔迹';
     return;
   }
-  window.addEventListener('beforeunload',unload);
   const toolbar=$('inkTools');
   toolbar.hidden=false;
   function select(){
@@ -193,30 +190,21 @@ async function openInk(sid){
   }
   $('inkUndo').onclick=()=>{if(!active&&undo.length){redo.push(marks);marks=undo.pop();renderMarks()}};
   $('inkRedo').onclick=()=>{if(!active&&redo.length){undo.push(marks);marks=redo.pop();renderMarks()}};
-  $('inkClear').onclick=()=>{if(!active&&confirm('清空这份作业上的全部笔迹？保存后学生也将看不到批注。'))change([])};
-  $('inkSave').onclick=async()=>{
-    if(busy||active||!dirty)return;
-    const snapshot=marks;
-    busy=true;
-    $('inkSave').disabled=true;
-    status.textContent='保存中…';
+  $('inkClear').onclick=()=>{if(!active&&confirm('清空所有笔迹？发布后学生也将看不到批注。'))change([])};
+  async function finish(op){
+    if(active||draft.busy)return;
+    toolbar.inert=true;
     try{
-      const result=await api(url,{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({rev:data.rev,key:data.key,marks:snapshot})});
-      data.rev=result.rev;
-      saved=snapshot;
-      if(entry?.isConnected)entry.textContent=saved.length?'继续批注':'卷面批注';
+      if(!await draft.finish(op))return;
       if($('subScore'))$('subScore').dirty=true;
-      busy=false;
-      renderMarks();
-      if(!dirty)status.textContent=saved.length?'已保存，学生可见':'已清空';
-    }catch(e){
-      busy=false;
-      renderMarks();
-      status.textContent='保存失败';
-      alert('未保存，笔迹已保留在当前页面。'+e.message);
-    }
-  };
+      if(op==='discard'){
+        await exit();
+        await openInk(sid);
+      }
+    }finally{toolbar.inert=false}
+  }
+  $('inkSave').onclick=()=>finish('publish');
+  $('inkDiscard').onclick=()=>finish('discard');
   const clamp=n=>Math.max(0,Math.min(10000,Math.round(n)));
   function point(e){
     const r=active.rect;
@@ -230,7 +218,7 @@ async function openInk(sid){
     }
   }
   layer.onpointerdown=e=>{
-    if(active||e.button!==0||!e.isPrimary)return;
+    if(active||draft.busy||e.button!==0||!e.isPrimary)return;
     if(tool==='move'&&e.pointerType!=='mouse')return;
     active={id:e.pointerId,rect:layer.getBoundingClientRect()};
     layer.setPointerCapture(e.pointerId);
@@ -266,11 +254,20 @@ async function openInk(sid){
       active.line.nextElementSibling.points.appendItem(pt);
     }
   };
-  layer.onlostpointercapture=layer.onpointercancel=layer.onpointerup=e=>{
-    if(active?.id!==e.pointerId)return;
+  function finishStroke(){
+    if(!active)return;
     const {mark,removed}=active;
     active=null;
     if(mark)change([...marks,mark]);
     else if(removed?.size)change(marks.filter((_,i)=>!removed.has(i)));
+  }
+  function finishInterrupted(e){
+    if(e.type==='pagehide'||document.hidden)finishStroke();
+  }
+  layer.onlostpointercapture=layer.onpointercancel=layer.onpointerup=e=>{
+    if(active?.id===e.pointerId)finishStroke();
   };
+  // 在草稿同步监听器之前收笔，手机切到后台也能保住最后一笔。
+  document.addEventListener('visibilitychange',finishInterrupted,true);
+  window.addEventListener('pagehide',finishInterrupted,true);
 }

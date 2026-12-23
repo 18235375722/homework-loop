@@ -24,7 +24,7 @@ from PIL import Image
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import agent, config, db, grader, studio, previews, ink
+from . import agent, config, db, grader, studio, previews, ink, drafts
 
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
@@ -375,6 +375,7 @@ def state(request: Request, task_id: int = 0):
     subs = db.list_subs(task["id"]) if task else []
     return {
         "ok": True, "view":teaching_view(u), "role": "teacher", "name": u["name"], "username": u["username"],
+        "teacherId": u["id"], "drafts": drafts.list_for(u), "draftRooms": drafts.other_rooms(u),
         "task": {k: v for k, v in task.items() if k != "handout_html"} if task else None,
         "tasks": [{k: t[k] for k in ("id", "code", "title", "subject", "deadline")} for t in tasks],
         "subs": [{k: s[k] for k in ("id", "no", "name", "status", "score", "quality", "at",
@@ -651,6 +652,10 @@ def sub_detail(request: Request, sid: int):
         _hide_pending(d)
     if u["role"] == "teacher":
         with closing(db.conn()) as c:
+            d["draft"] = drafts.info(c, u["id"], sid, "summary", drafts.summary_base(d))
+            d["hasInkDraft"] = bool(c.execute(
+                "SELECT 1 FROM review_drafts WHERE actor=? AND sid=? AND kind='ink' AND content IS NOT NULL",
+                (u["id"], sid)).fetchone())
             d["events"] = [dict(e) for e in c.execute("SELECT * FROM grade_events WHERE sid=? ORDER BY id", (sid,))]
     return {"ok": True, "sub": d}
 
@@ -962,6 +967,7 @@ def handout(request: Request, task_id: int = 0, force: int = 0, named: bool = Fa
 
 studio.register(app, need, STATIC)
 ink.register(app, need, STATIC)
+drafts.register(app, need, STATIC)
 
 
 if __name__ == "__main__":

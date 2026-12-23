@@ -2,6 +2,16 @@
 .modal[data-kind=sub] .modal-h{position:sticky;top:-1px;z-index:5;padding:10px 0;background:#fff;border-bottom:1px solid var(--line)}
 .modal[data-kind=sub] .modal-h h3{font-size:16px;min-width:0}
 .modal[data-kind=sub] tbody[aria-busy] .actions{opacity:.5;pointer-events:none}
+.sum-tools{flex-wrap:wrap}
+.sum-tools [hidden]{display:none}
+.draftBox{padding:14px 18px;background:#f5fcf7;border:1px solid var(--brand-line);border-radius:16px;margin:0 0 16px}
+.draftBox strong{color:var(--brand-d);font-size:15px}
+.draftBox summary{cursor:pointer;color:var(--brand);font-size:13px;padding:6px 0}
+.draftBox .row{gap:8px;flex-wrap:wrap}
+.draftLink{font:inherit;color:var(--ink);display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;background:white;width:100%;border:1px solid var(--line);border-radius:10px;padding:11px 14px;margin:8px 0;cursor:pointer}
+.draftLink:hover{border-color:var(--brand)}
+.draftLink b{color:var(--brand);font-size:13px;flex-shrink:0}
+.draftLink span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body:has(#inkDialog){overflow:hidden}
 #inkDialog{
   position:fixed;inset:0;margin:0;padding:0;border:0;width:100%;max-width:none;
@@ -59,6 +69,7 @@ body:has(#inkDialog){overflow:hidden}
   #inkDialog .inkGroup:first-child{width:100%;justify-content:space-between}
   #inkDialog .inkGroup:first-child button{flex:1;padding:0 2px;gap:3px}
   #inkDialog .inkGroup button{padding:0 6px}
+  #inkDialog .inkGroup:last-child button{padding:0 4px;font-size:12px}
   #inkDialog button[data-color]{width:34px}
   .inkGroup svg{width:17px;height:17px}
 }

@@ -444,6 +444,7 @@ progress::-webkit-progress-bar{background:#deede5}progress::-webkit-progress-val
 <div id="toast"></div>
 
 <script src="/tab.js"></script>
+<script src="/drafts.js"></script>
 <script src="/studio.js"></script>
 <script src="/ink.js"></script>
 <script src="/retention.js"></script>
@@ -844,7 +845,10 @@ async function doLogin(){
     el.textContent=e.message||'连不上服务';el.style.display='block';
   }finally{el.busy=false}
 }
-function logout(){return tabSession.logout()}
+async function logout(){
+  await Promise.race([drafts.flushAll(),new Promise(resolve=>setTimeout(resolve,2000))]);
+  return tabSession.logout();
+}
 
 // 只记录位置和筛选项，身份、分数、作答、图片与批注始终重新读取。
 function currentView(){
@@ -1279,6 +1283,7 @@ function teacherView(){
 
   return `${roomBar()}${teacherNav()}<div class="workspace"><div class="deskContent">
     ${deskHeading()}
+    ${S.tab==='studio'?drafts.banner():''}
     ${S.tab==='class'?classView():S.tab==='students'?studentsTabView():
       S.tab==='all'||S.tab==='todo'?submissionsPanel():`<div id="deskView">${lessonPanel()}</div>`}
   </div></div>`;
@@ -1486,7 +1491,9 @@ async function loadStats(){
 function closeModal(){
   if(sending)return;
   if($('inkDialog'))return;
-  if($('subScore')?.dirty)refreshState();
+  const summary=$('sum-txt')?.reviewDraft;
+  if(summary&&!summary.leave())return;
+  if($('subScore')?.dirty||summary?.has)refreshState();
   const count=$('modal').dataset.kind==='lesson'?paperCount():0;
   if(count&&!confirm('还有 '+count+' 人的登记未保存，确认关闭吗？'))return;
   if($('modal').dataset.kind==='batch')releaseBatch();
@@ -1542,7 +1549,7 @@ async function openSub(id){
     $('modal').innerHTML = `
       <div class="modal-h"><h3>${esc(s.name)} <span class="muted mono">${esc(s.no)}</span></h3>
         <span id="subStatus">${statusTag(s)}</span><div class="spacer"></div>
-        ${(canFix&&(s.photo||items.length))||s.has_ink?`<button id="inkEntry" class="btn sm red" onclick="openInk(${s.id})">${canFix?(s.has_ink?'继续批注':'卷面批注'):'老师批注'}</button>`:''}
+        ${(canFix&&(s.photo||items.length||s.hasInkDraft))||s.has_ink?`<button id="inkEntry" class="btn sm red" onclick="openInk(${s.id})">${canFix?(s.hasInkDraft?'批注草稿':s.has_ink?'继续批注':'卷面批注'):'老师批注'}</button>`:''}
         <button class="btn sm" onclick="closeModal()">关闭</button></div>
       <div class="row" style="align-items:flex-start;gap:18px">
         <div class="photo-col">
@@ -1560,13 +1567,15 @@ async function openSub(id){
               ${rows}</table></div>
             ${canFix
               ? `<div class="sum"><b id="summaryTitle">评语${s.summary_edited?'（老师已改）':''}</b>
-                  <textarea class="sum-edit" id="sum-txt">${esc(s.summary||'')}</textarea>
-                  <div class="sum-tools"><button class="btn sm red" onclick="saveSummary(${s.id})">保存评语</button>
-                  <span class="muted">学生端会看到改后的版本</span></div></div>`
+                  <textarea class="sum-edit" id="sum-txt" maxlength="1000" autocomplete="off" aria-label="老师评语"></textarea>
+                  <div class="sum-tools"><button class="btn sm red" id="sumSend">发布评语</button>
+                  <button class="btn sm" id="sumDiscard" hidden>放弃草稿</button>
+                  <span class="muted" role="status" id="sumState"></span></div></div>`
               : (s.summary?`<div class="sum"><b>老师评语</b>${nl(s.summary)}</div>`:'')}`}
         </div>
       </div>`;
     if($('subScore'))$('subScore').submission=s;
+    if(canFix&&$('sum-txt'))drafts.bindSummary(s);
     $('mask').classList.add('on');
   }catch(e){ if(loading.isConnected){closeModal();toast(e.message)} }
 }
@@ -1637,20 +1646,6 @@ function delItem(itemId){
 async function notifyRedo(id){
   try{ await api('/api/subs/' + id + '/notify', {method:'POST'}); closeModal(); await refreshState(); toast('已通知'); }
   catch(e){ toast(e.message); }
-}
-
-async function saveSummary(sid){
-  const field=$('sum-txt'), t=field.value.trim();
-  try{
-    await api('/api/subs/' + sid + '/summary', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({text: t})
-    });
-    if(field.isConnected){
-      $('summaryTitle').textContent='评语（老师已改）';
-      toast('评语已保存');
-    }
-  }catch(e){ toast(e.message); }
 }
 
 /* ---------------- 随机点名 ---------------- */

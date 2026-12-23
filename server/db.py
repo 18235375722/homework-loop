@@ -97,6 +97,12 @@ CREATE TABLE IF NOT EXISTS sheet_ink(
   sid INTEGER PRIMARY KEY, rev INTEGER NOT NULL, marks TEXT NOT NULL,
   paper TEXT NOT NULL, actor INTEGER NOT NULL, updated TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS review_drafts(
+  actor INTEGER NOT NULL, sid INTEGER NOT NULL, kind TEXT NOT NULL,
+  version TEXT NOT NULL, base TEXT NOT NULL, content TEXT, paper TEXT,
+  updated REAL NOT NULL, PRIMARY KEY(actor,sid,kind)
+);
+CREATE INDEX IF NOT EXISTS drafts_submission ON review_drafts(sid);
 CREATE TABLE IF NOT EXISTS lessons(
  id INTEGER PRIMARY KEY, task_id INTEGER, point TEXT, title TEXT, guide TEXT, cards TEXT, published TEXT
 );
@@ -552,6 +558,7 @@ def del_sub(sid):
     c.execute("DELETE FROM audits WHERE item_id IN (SELECT id FROM v_items WHERE sub_id=?)", (sid,))
     c.execute("DELETE FROM grade_events WHERE sid=?", (sid,))
     c.execute("DELETE FROM sheet_ink WHERE sid=?", (sid,))
+    c.execute("DELETE FROM review_drafts WHERE sid=?", (sid,))
     c.execute("DELETE FROM items WHERE sub_id=?", (sid,))
     c.execute("DELETE FROM subs WHERE id=?", (sid,))
     c.execute("UPDATE tasks SET handout_html='', handout_n=-1 WHERE id=?", (tid,))

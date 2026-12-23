@@ -66,7 +66,12 @@ def register(app, need, static):
         with closing(db.conn()) as c:
             c.execute("BEGIN")
             saved, paper, key = sheet(c, sid, user)
-            return JSONResponse({"ok": True, "rev": saved["rev"] if saved else 0,
+            extra = {}
+            if user["role"] == "teacher":
+                from . import drafts
+                extra["draft"] = drafts.info(c, user["id"], sid, "ink", drafts.ink_base(saved, key))
+                paper = extra["draft"].pop("paper", None) or paper
+            return JSONResponse({"ok": True, **extra, "rev": saved["rev"] if saved else 0,
                                  "marks": json.loads(saved["marks"]) if saved else [],
                                  "paper": json.loads(paper), "key": key},
                                 headers={"Cache-Control": "private, no-store"})
