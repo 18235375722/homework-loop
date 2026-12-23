@@ -87,17 +87,18 @@ function updateLessons(id,page='course'){
   openLesson(id,false,page);S.recalls=null;clearDesk();
   if(S.tab==='recall')readRecalls();else loadDesk()
 }
-async function showDeck(id,w=0,include=false){
+async function showDeck(id,w=0,include=false,page=0){
   const session=S,owner=lesson;
   try{
     const pages=(await api(lessonUrl(id,'/slides?warmup='+w+'&include='+include))).pages;
     if(S!==session||owner!==lesson||!$('mask').classList.contains('on'))return;
-    owner.pages=pages;presentPage(0);
+    owner.pages=pages;owner.deck={w,include};presentPage(pages[page]?page:0);
   }catch(e){toast(e.message)}
 }
 function presentPage(i){
   const pages=lesson.pages,p=pages[i],stage=$('projector')||document.createElement('div');
   stage.id='projector';
+  stage.position={...lesson.deck,page:i};
   stage.innerHTML=`<div class="row">${icon('seed')} 知芽　${p.demo?'模拟课堂':''}<div class="spacer"></div><button class="glass" onclick="endProject()">退出投屏</button></div>
     <section><small>${i+1} / ${pages.length}　 ${esc(p.title)}</small>${p.question?`<p>${esc(p.question)}</p>`:''}<h2 class="${p.body.length>52?'longSlide':''}">${esc(p.body)}</h2><p>${esc(p.cue)}</p></section>
     <div class="row"><button class="glass" onclick="presentPage(${i-1})" ${!i?'disabled':''}>上一页</button><div class="spacer"></div><button class="btn" onclick="presentPage(${i+1})" ${i===pages.length-1?'disabled':''}>下一页 ${icon('arrow')}</button></div>`;

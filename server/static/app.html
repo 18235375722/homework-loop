@@ -443,6 +443,7 @@ progress::-webkit-progress-bar{background:#deede5}progress::-webkit-progress-val
 </div></div>
 <div id="toast"></div>
 
+<script src="/tab.js"></script>
 <script src="/studio.js"></script>
 <script src="/ink.js"></script>
 <script src="/retention.js"></script>
@@ -521,7 +522,7 @@ function photoURL(src){
   if(photoJobs.has(src))return photoJobs.get(src).promise;
   const controller=new AbortController();
   const job={controller};
-  job.promise=fetch(src,{signal:controller.signal,priority:src.endsWith('?size=thumb')?'low':'high'})
+  job.promise=tabSession.request(src,{signal:controller.signal,priority:src.endsWith('?size=thumb')?'low':'high'})
     .then(r=>{if(!r.ok)throw new Error();return r.blob()})
     .then(blob=>{
       if(controller.signal.aborted)throw new Error();
@@ -768,10 +769,10 @@ function closePhoto(){
 }
 
 async function api(path, opts){
-  const r = await fetch(path, Object.assign({credentials:'same-origin'}, opts || {}));
+  const r = await tabSession.request(path,opts);
   let j = null;
   try { j = await r.json(); } catch(e){}
-  if (!r.ok || (j && j.ok === false)) throw new Error((j && (j.error || (typeof j.detail==='string'&&j.detail))) || '请求失败');
+  if (!r.ok || (j && j.ok === false)) throw Object.assign(new Error((j && (j.error || (typeof j.detail==='string'&&j.detail))) || '请求失败'),{status:r.status});
   return j;
 }
 
@@ -832,53 +833,130 @@ function loginView(){
 
 function setLoginTab(t){ loginTab = t; render(); }
 
-function doLogin(){
-  const username = $('lg-user').value.trim();
-  const password = $('lg-pass').value;
-  const el = $('lg-err');
-  fetch('/api/login', {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({role: loginTab, username, password})
-  }).then(async r => {
-    const j = await r.json();
-    if (!j.ok) { el.textContent = j.error || '登录失败'; el.style.display='block'; return; }
-    await boot();
-  }).catch(() => { el.textContent = '连不上服务'; el.style.display='block'; });
-}
-
-async function logout(){
-  try{ await api('/api/logout', {method:'POST'}); }catch(e){}
-  clearTimeout(window._verT);
-  closeModal(); closePrint(); closePhoto();
-  freeFile();clearPhotos();releaseBatch();lesson=null;endProject();closeLottery();
-  S = freshState();
-  render();
-}
-
-/* ================= 提交 ================= */
-async function boot(){
+async function doLogin(){
+  const el=$('lg-err');
+  if(el.busy)return;
+  el.busy=true;
   try{
-    const st = await api('/api/state');
-    S.state = st; S.role = st.role; S.name = st.name;
-    S.tid = st.task ? st.task.id : 0;
-    S.tab = 'studio';clearDesk();
-    render();
-    // 学生：网络断过、或刷新了页面，只要还有一份在批改/复核，就接着轮询
-    if (st.role === 'student'){
-      const g = (st.subs || []).find(x => x.status === 'grading' || x.verify === 'pending');
-      if (g){
-        if (g.status === 'grading'){
-          S.last = {id:g.id, status:'grading', at:g.at, photo:g.photo, score:0};
-        } else {
-          try{ S.last = (await api('/api/subs/' + g.id)).sub; }catch(e){}
-        }
-        render();
-        pollSub(g.id);
+    await tabSession.login(loginTab,$('lg-user').value.trim(),$('lg-pass').value);
+    await boot();
+  }catch(e){
+    el.textContent=e.message||'连不上服务';el.style.display='block';
+  }finally{el.busy=false}
+}
+function logout(){return tabSession.logout()}
+
+// 只记录位置和筛选项，身份、分数、作答、图片与批注始终重新读取。
+function currentView(){
+  if(!S.role)return tabSession.view;
+  const modal=$('modal'), kind=$('mask').classList.contains('on')?modal.dataset.kind:'';
+  const ink=$('inkDialog'), viewport=ink?.querySelector('.inkViewport');
+  return {
+    role:S.role,room:S.state.view?.room,discipline:S.state.view?.subject,
+    tid:S.tid,tab:S.tab,stab:S.stab,student:S.selStu,last:S.last?.id,mode:S.mode,
+    subject:S.subject,progress:S.progress,scroll:scrollY,mask:$('mask').scrollTop,
+    kind,sub:kind==='sub'?+modal.dataset.sid:0,wb:kind==='wb'?+modal.dataset.uid:0,
+    lesson:kind==='lesson'?lesson?.id:0,pane:modal.querySelector('[data-pane]:not([hidden])')?.dataset.pane,
+    summary:$('printwrap').classList.contains('on'),named:$('handoutMode').value==='1',lottery:!!$('rollBoard'),
+    slide:$('projector')?.position,photo:LB.on?LB.src:null,
+    pupil:$('pupilFilter')?.value,filter:$('lessonFilter')?.value,
+    records:Array.from(modal.querySelectorAll('tbody[id^="review-"] details[open]'),el=>el.closest('tbody').id),
+    heat:!!document.querySelector('.heatFold[open]'),
+    ink:ink?{id:+ink.dataset.sid,zoom:parseInt($('inkFit').textContent)/100,x:viewport.scrollLeft,y:viewport.scrollTop}:null
+  };
+}
+
+async function restoreView(v){
+  const teacher=S.role==='teacher';
+  const id=n=>Number.isSafeInteger(n)&&n>0;
+  if(teacher){
+    if($('ledger')){
+      $('pupilFilter').value=v.pupil||'';
+      $('lessonFilter').value=v.filter||'';
+      drawLedger();
+    }
+    if(v.kind==='wb'&&id(v.wb))await openStudent(v.wb,v);
+    if(v.kind==='lesson'&&id(v.lesson)){
+      const pane=['course','paper','review','follow'].includes(v.pane)?v.pane:'course';
+      await openLesson(v.lesson,false,pane);
+      if(v.slide&&lesson?.id===v.lesson&&$('modal').dataset.kind==='lesson'){
+        const {chart,reveal,page,w,include}=v.slide;
+        if(Number.isInteger(chart)&&chart>=0&&chart<=4)project(chart,!!reveal);
+        else if(Number.isInteger(page))await showDeck(v.lesson,id(w)?w:0,!!include,page);
       }
     }
-  }catch(e){
-    S.role = null; render();
+    if(v.kind==='newTask')openTaskModal();
+    if(v.kind==='accounts'&&S.state.view.admin)openAccountModal();
+    if(v.kind==='batch'&&S.state.task)openBatch();
+    if(v.kind==='teacherMenu')teacherMenu();
+    if(v.kind==='profile')teacherProfile();
+    if(v.kind==='settings'&&S.state.models?.length)gradeOptions();
+    if(v.kind==='teachers'&&S.state.view.admin)manageTeachers();
+    if(v.lottery)openLottery();
+    if(v.summary)openPrint(v.named);
   }
+  if(v.kind==='password')openPwdModal();
+  if(v.kind==='sub'&&id(v.sub)){
+    await openSub(v.sub);
+    for(const key of v.records||[]){
+      const details=$(key)?.querySelector('details');
+      if(details)details.open=true;
+    }
+  }
+  if(typeof v.photo==='string'&&v.photo.startsWith('/uploads/'))viewPhoto(v.photo);
+  if(v.ink&&id(v.ink.id)){
+    await openInk(v.ink.id);
+    $('inkDialog')?.restorePosition?.(v.ink);
+  }
+  const heat=document.querySelector('.heatFold');
+  if(heat&&v.heat){
+    heat.open=true;
+    heat.insertAdjacentHTML('beforeend',heatView(S.desk));
+  }
+  window.scrollTo(0,v.scroll||0);
+  if(v.kind)$('mask').scrollTop=v.mask||0;
+}
+
+async function boot(v={}){
+  const session=S;
+  let st;
+  try{
+    const requested=Number.isSafeInteger(v.tid)&&v.tid>0?v.tid:0;
+    try{st=await api('/api/state'+(requested?'?task_id='+requested:''))}
+    catch(e){
+      if(e.status!==404||!requested)throw e;
+      v={};st=await api('/api/state');
+    }
+  }catch(e){
+    if(!tabSession.active)return;
+    app.innerHTML='<div class="card empty">暂时无法读取页面。<button class="btn" onclick="location.reload()">重新加载</button> <button class="btn" onclick="logout()">退出登录</button></div>';
+    return;
+  }
+  if(S!==session)return;
+  if(v.role!==st.role||v.room!==st.view?.room||v.discipline!==st.view?.subject)v={};
+  S.state=st;S.role=st.role;S.name=st.name;S.tid=st.task?.id||0;
+  clearDesk();
+  if(st.role==='teacher'){
+    const tab=[...teachingLinks,...classLinks].some(([key])=>key===v.tab)?v.tab:'studio';
+    await setTab(tab);
+    if(S!==session||S.tab!==tab)return;
+    if(tab==='students'&&S.stuList?.some(s=>s.uid===v.student))await openStuHomework(v.student);
+    if(tab==='recall')await readRecalls();
+    if(['studio','quality','lessons','week'].includes(tab))await loadDesk();
+    if(S!==session||S.tab!==tab)return;
+  }else{
+    S.mode=v.mode==='text'?'text':'photo';
+    S.subject=v.subject||'';S.progress=v.progress||'';
+    const subs=st.subs||[];
+    const g=subs.find(x=>x.status==='grading'||x.verify==='pending')||subs.find(x=>x.id===v.last);
+    if(g){
+      if(g.status==='grading')S.last={...g,score:0};
+      else try{S.last=(await api('/api/subs/'+g.id)).sub}catch{}
+      if(g.status==='grading'||g.verify==='pending')pollSub(g.id);
+    }
+    await setStab(['wrong','growth'].includes(v.stab)?v.stab:'work');
+  }
+  if(S===session&&v.role&&S.tid===v.tid&&!$('mask').classList.contains('on'))await restoreView(v);
 }
 
 function render(){
@@ -1453,6 +1531,7 @@ async function openSub(id){
   const session=S;
   panel('作业详情','<div class="empty" id="loadingSub">正在打开卷面…</div>','sub');
   const loading=$('loadingSub');
+  $('modal').dataset.sid=id;
   try{
     const j = await api('/api/subs/' + id);
     if(session!==S||!loading.isConnected)return;
@@ -1577,6 +1656,7 @@ async function saveSummary(sid){
 /* ---------------- 随机点名 ---------------- */
 /* 点名与班级切换见 studio.js */
 function openTaskModal(){
+  $('modal').dataset.kind='newTask';
   $('modal').innerHTML = `<div class="modal-h"><h3>新建作业</h3><div class="spacer"></div>
       <button class="btn sm" onclick="closeModal()">关闭</button></div>
     <label class="f"><span>作业标题</span><input type="text" id="t-title" placeholder="例如 第3章 一元二次方程 小测"></label>
@@ -1609,6 +1689,7 @@ async function createTask(){
 }
 
 function openAccountModal(){
+  $('modal').dataset.kind='accounts';
   const list = (S.state.students||[]).map(s=>`<tr><td class="mono">${esc(s.username)}</td><td>${esc(s.name)}</td>
     <td><a class="link" data-user="${esc(s.username)}" onclick="resetPwd(this.dataset.user)">重置密码</a></td></tr>`).join('');
   $('modal').innerHTML = `<div class="modal-h"><h3>学生账号</h3><div class="spacer"></div>
@@ -1668,6 +1749,7 @@ async function savePwd(){
 
 /* 学生（和老师）自己改密码：顶栏「改密码」打开 */
 function openPwdModal(){
+  $('modal').dataset.kind='password';
   $('modal').innerHTML = `<div class="modal-h"><h3>修改我的密码</h3><div class="spacer"></div>
       <button class="btn sm" onclick="closeModal()">关闭</button></div>
     <label class="f"><span>原密码</span><input type="password" id="p-old" placeholder="当前密码"
@@ -1708,16 +1790,24 @@ async function resetPwd(username){
 }
 
 /* ---------------- 讲评 ---------------- */
-function openPrint(){
-  $('handoutMode').value = '0';
+function openPrint(named=false){
+  $('handoutMode').value = named?'1':'0';
   $('printwrap').classList.add('on');
   loadHandout(false);
 }
-function loadHandout(force){
+let handoutRequest=0;
+async function loadHandout(force){
+  const version=++handoutRequest;
   $('printBtn').disabled = true;
   $('pl').style.display = 'flex';
   $('handoutMode').disabled = true;
-  $('pframe').src = '/api/handout?task_id=' + S.tid + '&force=' + Number(force) + '&named=' + $('handoutMode').value;
+  try{
+    const r=await tabSession.request('/api/handout?task_id='+S.tid+'&force='+Number(force)+'&named='+$('handoutMode').value);
+    const html=await r.text();
+    if(version===handoutRequest)$('pframe').srcdoc=r.ok?html:'<p>无法生成讲评提纲，请稍后重试。</p>';
+  }catch(e){
+    if(version===handoutRequest)$('pframe').srcdoc='<p>读取失败，请检查网络后重试。</p>';
+  }
 }
 function handoutReady(){
   const frame = $('pframe');
@@ -1726,8 +1816,25 @@ function handoutReady(){
   $('printBtn').disabled = !frame.contentDocument.querySelector('header');
   $('handoutMode').disabled = false;
 }
-function closePrint(){ $('printwrap').classList.remove('on'); $('pframe').src = 'about:blank'; }
+function closePrint(){ handoutRequest++;$('printwrap').classList.remove('on'); $('pframe').removeAttribute('srcdoc'); }
 function printFrame(){ $('pframe').contentWindow.print(); }
+
+// 附带当前页的会话校验下载课件，避免把凭据放进链接。
+document.addEventListener('click',async e=>{
+  const link=e.target.closest('a[download][href^="/api/lesson/"]');
+  if(!link)return;
+  e.preventDefault();
+  try{
+    const r=await tabSession.request(link.href);
+    if(!r.ok)throw new Error('课件暂时无法下载');
+    const filename=r.headers.get('content-disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+    const a=document.createElement('a');
+    a.download=filename?decodeURIComponent(filename):'知芽讲评课.pptx';
+    a.href=URL.createObjectURL(await r.blob());
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  }catch(err){toast(err.message)}
+});
 
 async function refreshState(tid,poll=false){
   const session = S, request = S.refreshRequest=(S.refreshRequest||0)+1;
@@ -1985,9 +2092,10 @@ function classView(){
     </div>`;
 }
 
-async function openStudent(uid){
+async function openStudent(uid,filters={}){
   S.wbStu = null;
-  S.subject = ''; S.progress = '';
+  S.subject = filters.subject||''; S.progress = filters.progress||'';
+  $('modal').dataset.uid=uid;
   $('modal').dataset.kind = 'wb';
   $('modal').innerHTML = `<div class="modal-h"><h3>错题本</h3><div class="spacer"></div>
     <button class="btn sm" onclick="closeModal()">关闭</button></div><div class="empty">正在打开…</div>`;
@@ -2079,14 +2187,13 @@ function initTutor(){
 }
 
 function openTutor(){
-  window.open('/agent', '_blank');
+  tabSession.tutor();
 }
 
-/* 启动：每次进入页面都先回到登录页，不会带出上一个人用过的界面 */
-S.role = null;
-app.innerHTML = loginView();
 initTutor();
-addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+tabSession.remember(currentView);
+if(tabSession.active)boot(tabSession.view);
+else render();
 </script>
 </body>
 </html>

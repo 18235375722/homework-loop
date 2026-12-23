@@ -219,6 +219,7 @@ input:focus{border-color:var(--brand-line);background:#fff}
   </div>
 </div>
 
+<script src="/tab.js"></script>
 <script>
 const S = { role:null, model:'flutter', models:[], sessions:[], cur:null, busy:false, imgs:[] };
 let LS;
@@ -268,7 +269,7 @@ const TOOL_NAME = {
 };
 
 async function api(path, opt){
-  const r = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}, credentials:'same-origin'}, opt||{}));
+  const r = await tabSession.request(path, Object.assign({headers:{'Content-Type':'application/json'}}, opt||{}));
   let j = null;
   try{ j = await r.json(); }catch(e){}
   if (!r.ok || (j && j.ok === false)) throw new Error((j && j.error) || '请求失败');
@@ -291,7 +292,7 @@ function toast(t){
 function loadSessions(){
   try{ S.sessions = JSON.parse(localStorage.getItem(LS) || '[]'); }catch(e){ S.sessions = []; }
   if (!S.sessions.length) newSession(true);
-  S.cur = S.sessions[0].id;
+  S.cur = S.sessions.find(s=>s.id===tabSession.view.chat)?.id||S.sessions[0].id;
   paintSessions(); paint();
 }
 
@@ -498,7 +499,7 @@ async function send(){
     .map(x => ({role:x.role, content:x.content}));
 
   try{
-    const resp = await fetch('/api/agent/stream', {
+    const resp = await tabSession.request('/api/agent/stream', {
       method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin',
       body: JSON.stringify({messages: payload, model: S.model, view:S.view})
     });
@@ -568,7 +569,7 @@ async function doLogin(){
   const username = $('u').value.trim(), password = $('p').value;
   if (!username || !password){ $('err').textContent = '账号密码都要填'; $('err').style.display='block'; return; }
   try{
-    await api('/api/login', {method:'POST', body: JSON.stringify({role: S.role || 'teacher', username, password})});
+    await tabSession.login(S.role||'teacher',username,password);
   }catch(e){
     $('err').textContent = e.message || '登录失败'; $('err').style.display='block'; return;
   }
@@ -576,9 +577,8 @@ async function doLogin(){
 }
 
 async function logout(){
-  try{ await api('/api/logout', {method:'POST', body:'{}'}); }catch(e){}
-  localStorage.removeItem(LS);
-  location.reload();
+  try{localStorage.removeItem(LS)}catch{}
+  await tabSession.logout();
 }
 
 /* ---------------- 启动 ---------------- */
@@ -607,7 +607,9 @@ async function boot(){
   $('input').focus();
 }
 
-boot();
+tabSession.remember(()=>({chat:S.cur}));
+if(tabSession.active)boot();
+else renderLogin();
 </script>
 </body>
 </html>

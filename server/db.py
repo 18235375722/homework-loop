@@ -260,8 +260,8 @@ def set_handout(task_id: int, html_text: str, n: int):
     c.close()
 
 
-def create_session(uid: int) -> str:
-    token = secrets.token_hex(16)
+def create_session(uid: int, *, tab_bound=False) -> str:
+    token = ("tab-" if tab_bound else "") + secrets.token_hex(16)
     c = conn()
     c.execute("INSERT INTO sessions(token,uid,created,selected_class) SELECT ?,id,?,class_id FROM users WHERE id=?", (token, now(), uid))
     c.commit()

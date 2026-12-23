@@ -6,6 +6,8 @@
 数据存在 server/data/app.db，账号由老师在页面上创建，全班共用。
 """
 import html
+import hashlib
+import secrets
 from contextlib import closing
 from .equivalence import guard
 import json
@@ -41,11 +43,23 @@ class TextCompression(GZipMiddleware):
 app.add_middleware(TextCompression, minimum_size=1024, compresslevel=4)
 
 
+def tab_key(token):
+    # 独立校验标签页和 HttpOnly Cookie，避免另一账号登录后旧页面误用新身份。
+    return hashlib.sha256(("zhiya-tab:" + token).encode()).hexdigest()
+
+
 @app.middleware("http")
 async def no_store(request: Request, call_next):
     """页面和接口都不让浏览器缓存：公用设备上退出了就是退出了，
     返回键、后退缓存都不会再带出上一个人的界面。"""
     sid = request.cookies.get("sid")
+    path = request.url.path
+    if path.startswith(("/api/", "/uploads/")) and path not in ("/api/login", "/api/health"):
+        supplied = request.headers.get("x-zhiya-tab", "")
+        if supplied or (sid and sid.startswith("tab-")):
+            if not sid or not secrets.compare_digest(supplied.encode(), tab_key(sid).encode()):
+                return JSONResponse({"ok": False, "error": "请重新登录"}, status_code=401,
+                                    headers={"Cache-Control": "no-store"})
     user = await run_in_threadpool(db.user_by_session, sid) if sid and request.url.path.startswith(("/api/","/uploads/")) else None
     request.state.account = user
     room, subject = 1, ""
@@ -97,6 +111,11 @@ def need(request: Request, role: str | None = None):
 @app.get("/")
 def index():
     return FileResponse(STATIC / "app.html", media_type="text/html; charset=utf-8")
+
+
+@app.get("/tab.js")
+def tab_script():
+    return FileResponse(STATIC / "tab.js", media_type="text/javascript", headers={"Cache-Control":"no-store"})
 
 
 @app.get("/agent")
@@ -254,8 +273,12 @@ def login(payload: dict):
     if not u:
         return JSONResponse({"ok": False, "error": "账号或密码不正确"}, status_code=401)
 
-    token = db.create_session(u["id"])
-    r = JSONResponse({"ok": True, "role": u["role"], "name": u["name"]})
+    web = payload.get("client") == "tab"
+    token = db.create_session(u["id"], tab_bound=web)
+    result = {"ok": True, "role": u["role"], "name": u["name"]}
+    if web:
+        result["tab"] = tab_key(token)
+    r = JSONResponse(result)
     # 会话级 Cookie：浏览器关掉就失效，不再记 30 天
     r.set_cookie("sid", token, httponly=True, samesite="lax", path="/")
     return r

@@ -4,6 +4,7 @@ async function openInk(sid){
   const teacher=S.role==='teacher', entry=$('inkEntry');
   const dialog=document.createElement('dialog');
   dialog.id='inkDialog';
+  dialog.dataset.sid=sid;
   dialog.setAttribute('aria-label',teacher?'卷面批注':'老师批注');
   const tools=[
     ['pen','手写','M4 20l4-1L21 6l-3-3L5 16z M15 6l3 3'],
@@ -32,7 +33,7 @@ async function openInk(sid){
   const status=$('inkState'), url='/api/subs/'+sid+'/ink';
   let dirty=false, busy=false, active=null;
   function unload(e){
-    if(dirty||active){e.preventDefault();e.returnValue=''}
+    if(tabSession.active&&(dirty||active)){e.preventDefault();e.returnValue=''}
   }
   function exit(){
     if(busy||((dirty||active)&&!confirm('还有批注未保存，放弃修改并返回吗？')))return;
@@ -112,6 +113,11 @@ async function openInk(sid){
   $('inkPlus').onclick=()=>resize(zoom+.5);
   $('inkMinus').onclick=()=>resize(zoom-.5);
   $('inkFit').onclick=()=>resize(1);
+  dialog.restorePosition=pos=>{
+    resize(pos.zoom);
+    view.scrollTop=pos.y;
+    view.scrollLeft=pos.x;
+  };
   function coords(points){
     let str='';
     for(let i=0;i<points.length;i+=2)str+=points[i]/10+','+points[i+1]*H/10000+' ';

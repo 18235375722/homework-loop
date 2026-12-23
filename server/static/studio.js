@@ -40,14 +40,14 @@ function teacherMenu(){
 function teacherProfile(){
   panel('教师账号',`<p>${esc(S.name)}　${esc(S.state.username)}</p>
     <div class="row"><button class="btn" onclick="closeModal();openPwdModal()">修改密码</button>
-    <button class="btn" onclick="logout()">退出登录</button></div>`,'teacherMenu');
+    <button class="btn" onclick="logout()">退出登录</button></div>`,'profile');
 }
 function gradeOptions(){
   const st=S.state;
   panel('批改设置',`<label class="f"><span>批改方式</span><select id="gradeChoice">
     ${st.models.map(m=>`<option value="${esc(m.id)}" ${m.id===st.grade_model?'selected':''}>${esc(m.label)}</option>`).join('')}
     </select></label><p class="muted">切换后只对新提交的作业生效。</p>
-    <button class="btn red" onclick="setGradeModel($('gradeChoice').value);closeModal()">保存设置</button>`,'teacherMenu');
+    <button class="btn red" onclick="setGradeModel($('gradeChoice').value);closeModal()">保存设置</button>`,'settings');
 }
 function teacherNav(){
   const dock=[teachingLinks[0],['all','作业','tray'],['lessons','备课授课','screen'],['recall','抗遗忘','seed'],['more','更多','more']];
@@ -596,6 +596,7 @@ function project(index,reveal=false){
     `<h2>${esc(c.q)}</h2>${reveal?`<p>参考答案　${esc(c.a)}</p>`:'<button class="glass" onclick="project('+index+',true)">揭晓答案</button>'}`:
     growthChart(l);
   const stage=$('projector')||document.createElement('div');stage.id='projector';
+  stage.position={chart:index,reveal};
   stage.innerHTML=`<div class="row">${icon('seed')} 知芽　·　匿名讲评${l.title.startsWith("【模拟】")?"　/　模拟数据":""}<div class="spacer"></div><button class="glass" onclick="endProject()">退出投屏</button></div>
     <section><small>0${index+1}　/　05　　 ${['讲评要点',...levels.slice(0,3),'同组纠错追踪'][index]}</small>${body}</section>
     <div class="row"><button class="glass" onclick="project(${index-1})" ${!index?'disabled':''}>上一页</button>
@@ -660,7 +661,7 @@ function manageTeachers(){
     ${S.state.view.teachers.map(t=>`<div class="lessonRow staffRow"><b>${esc(t.name)}</b><span>${esc(t.username)}</span><span class="tag green">${esc(t.teaches)}</span></div>`).join('')}
     <details><summary>添加学科教师</summary>
     <form id="newStaff">${[['name','姓名'],['username','登录账号'],['subject','任教学科 · 与作业学科一致'],['password','初始密码 · 至少 10 位']].map(([k,label])=>`<label class="f"><span>${label}</span><input name="${k}" autocomplete="off" type="${k==='password'?'password':'text'}" required></label>`).join('')}
-    <button class="btn red">创建账号</button></form></details>`);
+    <button class="btn red">创建账号</button></form></details>`,'teachers');
   $('newStaff').onsubmit=async e=>{
     e.preventDefault();
     try{await postJSON('/api/teachers',Object.fromEntries(new FormData(e.target)));await refreshState();manageTeachers();toast('已创建')}
