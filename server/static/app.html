@@ -408,6 +408,7 @@ progress::-webkit-progress-bar{background:#deede5}progress::-webkit-progress-val
 }
 </style>
 <link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/ink.css">
 </head>
 <body>
 
@@ -443,6 +444,7 @@ progress::-webkit-progress-bar{background:#deede5}progress::-webkit-progress-val
 <div id="toast"></div>
 
 <script src="/studio.js"></script>
+<script src="/ink.js"></script>
 <script src="/retention.js"></script>
 <script>
 /* ================= 基础 ================= */
@@ -958,7 +960,8 @@ function studentView(){
         <td>${s.photo?`<img class="thumb clickable" decoding="async" width="44" height="44" data-src="/uploads/${encodeURIComponent(s.photo)}" alt="点开放大" onclick="viewPhoto(this.dataset.src)">`:'<span class="nopic"></span>'}</td>
         <td>${statusTag(s)}</td>
         <td>${s.status==='ok'||s.status==='check'?`<span class="score hi">${scoreText(s)}</span>`:'<span class="muted">—</span>'}</td>
-        <td><a class="link" onclick="openSub(${s.id})">查看</a></td>
+        <td><a class="link" onclick="openSub(${s.id})">查看</a>
+          ${s.has_ink?`<button class="btn sm line" onclick="openInk(${s.id})">老师批注</button>`:''}</td>
       </tr>`).join('')}</tbody></table>
     </div>` : ''}
   </div>`;
@@ -1404,10 +1407,46 @@ async function loadStats(){
 /* ---------------- 弹层 ---------------- */
 function closeModal(){
   if(sending)return;
+  if($('inkDialog'))return;
+  if($('subScore')?.dirty)refreshState();
   const count=$('modal').dataset.kind==='lesson'?paperCount():0;
   if(count&&!confirm('还有 '+count+' 人的登记未保存，确认关闭吗？'))return;
   if($('modal').dataset.kind==='batch')releaseBatch();
   $('mask').classList.remove('on'); $('modal').innerHTML=''; $('modal').dataset.kind='';
+}
+
+function reviewScore(s,canFix){
+    const items=s.items;
+    const needN = items.filter(needsReview).length;
+    const splitN = items.filter(i=>i.disagree && !i.fixed && !needsReview(i)).length;
+    if(!items.length)return '<div class="msg warn">这份作业暂无可核定的题目</div>';
+    return `<div class="row" style="margin-bottom:10px">
+              <div><div class="muted">得分</div><div style="font-size:30px;font-weight:600;color:var(--brand)">${scoreText(s)}</div></div>
+              <div class="spacer"></div>
+              <div class="muted" style="text-align:right">${s.verify==='pending'?'初判答对':'已确认答对'} ${items.filter(i=>i.correct&&!needsReview(i)).length}/${items.length} 题</div>
+            </div>
+            ${canFix&&needN?`<div class="needsum"><b>${needN} 题待您核对</b>请核对高亮题目。分数区间包含未确认题。</div>`:''}
+            ${canFix&&!needN&&splitN?`<div class="needsum ok"><b>${splitN} 题复核时有分歧</b>已按更可信的一方定稿，觉得不对可以在这里改判。</div>`:''}`;
+}
+function reviewRow(s,i,canFix){
+      const need = needsReview(i);
+      const why = need ? esc(i.reason||'请核对原卷') : (i.disagree ? '两次判读有分歧，已取更可信的一方' : '');
+      return `<tr class="${need?'need':''}">
+      <td>${esc(i.no)}${(need||(!i.fixed && i.disagree))?`<span class="dotneed" title="${why}"></span>`:''}</td><td>${esc(i.point)}</td>
+      <td class="mono">${esc(i.answer)}</td>
+      <td class="mono muted">${esc(i.correct_answer)}</td>
+      <td>${verdictTag(i)}</td>
+      <td class="muted">${esc(i.error_type)}</td>
+      ${canFix?`<td><span class="verdict">
+        <button class="${!need&&i.correct?'on g':''}" onclick="fixItem(${i.id},1)">判对</button>
+        <button class="${need||i.correct?'':'on'}" onclick="fixItem(${i.id},0)">判错</button></span>
+        <a class="link" style="margin-left:8px;color:#999" onclick="delItem(${i.id})">删这题</a></td>`:''}
+    </tr>${canFix?`<tr class="ana"><td colspan="7">
+      ${need?`<b class="amber">${why}</b>　`:''}${i.math_check?`数学校验 · ${esc(i.math_check)}　`:''}
+      <details><summary>判读记录 · ${i.fixed?'已核定':s.verify==='pending'?'复核中':s.verify==='single'?'单次判读':need?'待核定':'已完成'}</summary>
+      ${(s.events||[]).filter(x=>x.item_id===i.id).map(x=>`<div>${esc(x.at)}　${esc(x.stage)} · ${x.verdict?'对':'错'} ${x.conf==null?'':Math.round(x.conf*100)+'%'} ${esc(x.reason)}</div>`).join('')||'旧记录无判读明细'}</details></td></tr>`:''}
+    ${i.analysis?`<tr class="ana"><td colspan="${canFix?7:6}">
+      <span class="ana-tag">解析</span>${nl(i.analysis)}</td></tr>`:''}`;
 }
 
 async function openSub(id){
@@ -1420,32 +1459,11 @@ async function openSub(id){
     const s = j.sub;
     const items = s.items || [];
     const canFix = S.role === 'teacher';
-    const needN = items.filter(needsReview).length;
-    const splitN = items.filter(i=>i.disagree && !i.fixed && !needsReview(i)).length;
-    const rows = items.map(i=>{
-      const need = needsReview(i);
-      const why = need ? esc(i.reason||'请核对原卷') : (i.disagree ? '两次判读有分歧，已取更可信的一方' : '');
-      return `<tr class="${need?'need':''}">
-      <td>${esc(i.no)}${(need||(!i.fixed && i.disagree))?`<span class="dotneed" title="${why}"></span>`:''}</td><td>${esc(i.point)}</td>
-      <td class="mono">${esc(i.answer)}</td>
-      <td class="mono muted">${esc(i.correct_answer)}</td>
-      <td>${verdictTag(i)}</td>
-      <td class="muted">${esc(i.error_type)}</td>
-      ${canFix?`<td><span class="verdict">
-        <button class="${i.correct?'on g':''}" onclick="fixItem(${i.id},1)">判对</button>
-        <button class="${i.correct?'':'on'}" onclick="fixItem(${i.id},0)">判错</button></span>
-        <a class="link" style="margin-left:8px;color:#999" onclick="delItem(${i.id})">删这题</a></td>`:''}
-    </tr>${canFix?`<tr class="ana"><td colspan="7">
-      ${need?`<b class="amber">${why}</b>　`:''}${i.math_check?`数学校验 · ${esc(i.math_check)}　`:''}
-      <details><summary>判读记录 · ${i.fixed?'已核定':s.verify==='pending'?'复核中':s.verify==='single'?'单次判读':need?'待核定':'已完成'}</summary>
-      ${(s.events||[]).filter(x=>x.item_id===i.id).map(x=>`<div>${esc(x.at)}　${esc(x.stage)} · ${x.verdict?'对':'错'} ${x.conf==null?'':Math.round(x.conf*100)+'%'} ${esc(x.reason)}</div>`).join('')||'旧记录无判读明细'}</details></td></tr>`:''}
-    ${i.analysis?`<tr class="ana"><td colspan="${canFix?7:6}">
-      <span class="ana-tag">解析</span>${nl(i.analysis)}</td></tr>`:''}`;
-    }).join('');
-
+    const rows=items.map(i=>`<tbody id="review-${i.id}">${reviewRow(s,i,canFix)}</tbody>`).join('');
     $('modal').innerHTML = `
       <div class="modal-h"><h3>${esc(s.name)} <span class="muted mono">${esc(s.no)}</span></h3>
-        ${statusTag(s)}<div class="spacer"></div>
+        <span id="subStatus">${statusTag(s)}</span><div class="spacer"></div>
+        ${(canFix&&(s.photo||items.length))||s.has_ink?`<button id="inkEntry" class="btn sm red" onclick="openInk(${s.id})">${canFix?(s.has_ink?'继续批注':'卷面批注'):'老师批注'}</button>`:''}
         <button class="btn sm" onclick="closeModal()">关闭</button></div>
       <div class="row" style="align-items:flex-start;gap:18px">
         <div class="photo-col">
@@ -1457,48 +1475,84 @@ async function openSub(id){
           ${s.status==='error'?`<div class="msg warn">${esc(s.note||'请重新提交')}</div>`:s.status==='grading'?`<div class="msg info"><b>正在批改</b>这份作业还在处理中，请稍后再查看。</div>`
           :s.status==='blur'?`<div class="msg warn"><b>无法批改</b>${esc(s.note)}</div>
             ${canFix?`<button class="btn sm line" onclick="notifyRedo(${s.id})">通知学生重拍</button>`:''}`
-          :`<div class="row" style="margin-bottom:10px">
-              <div><div class="muted">得分</div><div style="font-size:30px;font-weight:600;color:var(--brand)">${scoreText(s)}</div></div>
-              <div class="spacer"></div>
-              <div class="muted" style="text-align:right">${s.verify==='pending'?'初判答对':'已确认答对'} ${items.filter(i=>i.correct&&!needsReview(i)).length}/${items.length} 题</div>
-            </div>
-            ${canFix&&needN?`<div class="needsum"><b>${needN} 题待您核对</b>请核对高亮题目。分数区间包含未确认题。</div>`:''}
-            ${canFix&&!needN&&splitN?`<div class="needsum ok"><b>${splitN} 题复核时有分歧</b>已按更可信的一方定稿，觉得不对可以在这里改判。</div>`:''}
-            <div style="overflow:auto"><table class="t${canFix?' fixable':''}">
+          :`<div id="subScore">${reviewScore(s,canFix)}</div>
+            <div id="subTable" style="overflow:auto"><table class="t${canFix?' fixable':''}">
               <thead><tr><th>题</th><th>知识点</th><th>作答</th><th>正确答案</th><th>判定</th><th>错因</th>${canFix?'<th>核定</th>':''}</tr></thead>
-              <tbody>${rows}</tbody></table></div>
+              ${rows}</table></div>
             ${canFix
-              ? `<div class="sum"><b>评语${s.summary_edited?'（老师已改）':''}</b>
+              ? `<div class="sum"><b id="summaryTitle">评语${s.summary_edited?'（老师已改）':''}</b>
                   <textarea class="sum-edit" id="sum-txt">${esc(s.summary||'')}</textarea>
                   <div class="sum-tools"><button class="btn sm red" onclick="saveSummary(${s.id})">保存评语</button>
                   <span class="muted">学生端会看到改后的版本</span></div></div>`
               : (s.summary?`<div class="sum"><b>老师评语</b>${nl(s.summary)}</div>`:'')}`}
         </div>
       </div>`;
+    if($('subScore'))$('subScore').submission=s;
     $('mask').classList.add('on');
   }catch(e){ if(loading.isConnected){closeModal();toast(e.message)} }
 }
 
-async function fixItem(itemId, correct){
-  try{
-    const j = await api('/api/items/' + itemId + '/fix', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({correct: !!correct})
-    });
-    await refreshState();
-    openSub(j.sub.id);
-    toast('已核定，学生端分数同步更新');
-  }catch(e){ toast(e.message); }
+
+function updateReview(root,s,itemId){
+  // 请求期间老师可能已经滚动。以此刻可见的核定按钮定位，删题则保留下一个相邻题的位置。
+  const table=$('subTable').querySelector('table');
+  const next=new Set(s.items.map(i=>i.id));
+  const prev=root.submission, before=new Map(prev.items.map(i=>[i.id,i]));
+  const action=id=>$('review-'+id)?.querySelector('.verdict');
+  const visible=id=>{
+    const rect=action(id)?.getBoundingClientRect();
+    return rect&&rect.bottom>0&&rect.top<innerHeight;
+  };
+  const anchor=next.has(itemId)&&visible(itemId)?itemId:s.items.find(i=>visible(i.id))?.id;
+  const y=action(anchor)?.getBoundingClientRect().top;
+  const x=$('subTable').scrollLeft;
+  $('subStatus').innerHTML=statusTag(s);
+  root.innerHTML=reviewScore(s,true);
+  for(const i of prev.items)if(!next.has(i.id))$('review-'+i.id)?.remove();
+  for(const [index,i] of s.items.entries()){
+    let body=$('review-'+i.id);
+    const prior=before.get(i.id);
+    if(!body){
+      body=document.createElement('tbody');
+      body.id='review-'+i.id;
+      table.insertBefore(body,table.tBodies[index]||null);
+    }else if(prior && i.id!==itemId && s.verify===prev.verify && JSON.stringify(prior)===JSON.stringify(i))continue;
+    const expanded=body.querySelector('details')?.open;
+    body.innerHTML=reviewRow(s,i,true);
+    if(expanded)body.querySelector('details').open=true;
+  }
+  root.submission=s;
+  table.hidden=!s.items.length;
+  labelTables($('subTable'));
+  $('subTable').scrollLeft=x;
+  if(y!=null)$('mask').scrollTop+=action(anchor).getBoundingClientRect().top-y;
 }
 
-async function delItem(itemId){
-  if (!confirm('删掉这道题？删除后会重算分数。')) return;
-  try{
-    const j = await api('/api/items/' + itemId + '/del', {method:'POST'});
-    await refreshState();
-    openSub(j.sub.id);
-    toast('已删除，分数已重算');
-  }catch(e){ toast(e.message); }
+let reviewQueue=Promise.resolve();
+function changeVerdict(itemId,operation,correct){
+  const root=$('subScore'), row=$('review-'+itemId), session=S;
+  if(!root||!row||row.hasAttribute('aria-busy'))return;
+  row.setAttribute('aria-busy','true');
+  reviewQueue=reviewQueue.then(async()=>{
+    if(session!==S)return;
+    const opts={method:'POST'};
+    if(operation==='fix'){
+      opts.headers={'Content-Type':'application/json'};
+      opts.body=JSON.stringify({correct:!!correct});
+    }
+    const {sub}=await api(`/api/items/${itemId}/${operation}`,opts);
+    if(session!==S)return;
+    if(root.isConnected){
+      root.dirty=true;
+      updateReview(root,sub,itemId);
+      toast((operation==='fix'?'已核定':'已删除')+(sub.items.length?' · 当前得分 '+scoreText(sub):''));
+    }else refreshState();
+  }).catch(e=>toast(e.message)).finally(()=>row.removeAttribute('aria-busy'));
+  return reviewQueue;
+}
+function fixItem(itemId,correct){return changeVerdict(itemId,'fix',correct)}
+function delItem(itemId){
+  if(confirm('删掉这道题？删除后会重算分数。'))return changeVerdict(itemId,'del');
 }
 
 async function notifyRedo(id){
@@ -1507,15 +1561,16 @@ async function notifyRedo(id){
 }
 
 async function saveSummary(sid){
-  const t = $('sum-txt').value.trim();
+  const field=$('sum-txt'), t=field.value.trim();
   try{
     await api('/api/subs/' + sid + '/summary', {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({text: t})
     });
-    toast('评语已保存');
-    closeModal();
-    openSub(sid);
+    if(field.isConnected){
+      $('summaryTitle').textContent='评语（老师已改）';
+      toast('评语已保存');
+    }
   }catch(e){ toast(e.message); }
 }
 

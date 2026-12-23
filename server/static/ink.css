@@ -1,0 +1,69 @@
+.mask:has(.modal[data-kind=sub]){overflow-anchor:none}
+.modal[data-kind=sub] .modal-h{position:sticky;top:-1px;z-index:5;padding:10px 0;background:#fff;border-bottom:1px solid var(--line)}
+.modal[data-kind=sub] .modal-h h3{font-size:16px;min-width:0}
+.modal[data-kind=sub] tbody[aria-busy] .actions{opacity:.5;pointer-events:none}
+body:has(#inkDialog){overflow:hidden}
+#inkDialog{
+  position:fixed;inset:0;margin:0;padding:0;border:0;width:100%;max-width:none;
+  height:100%;height:100dvh;max-height:none;background:#e5efea;color:var(--ink);
+  display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:contain;
+  font:inherit;--ink-edge:max(14px,env(safe-area-inset-left))
+}
+#inkDialog [hidden]{display:none}
+#inkDialog button,#inkDialog select{font:inherit;font-size:14px;font-weight:550;min-height:40px;border-radius:10px;
+  padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:5px;cursor:pointer}
+#inkDialog button:not(.red),#inkDialog select{border:1px solid transparent;color:var(--ink);background:transparent}
+#inkDialog button:disabled{opacity:.43;cursor:default}
+#inkDialog button:not(.red):not(:disabled):hover,#inkDialog button[aria-pressed=true]:not(.red){
+  background:var(--brand-soft);color:var(--brand-d);border-color:var(--brand-line)}
+.inkHead,#inkTools,.inkFoot{display:flex;align-items:center;gap:10px;background:white;padding:8px var(--ink-edge);flex-shrink:0}
+.inkHead{border-bottom:1px solid var(--line);padding-top:max(8px,env(safe-area-inset-top))}
+#inkState,#inkHint{font-size:13px;color:var(--ink2);flex:1}
+#inkState{margin-left:4px}
+#inkTools{justify-content:center;flex-wrap:wrap;gap:6px 16px;box-shadow:0 3px 9px #17422d0b;position:relative;z-index:1}
+.inkGroup{display:flex;align-items:center;gap:2px}
+.inkGroup+.inkGroup{border-left:1px solid var(--line);padding-left:14px}
+.inkGroup svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#inkDialog button[data-color]{width:39px;padding:0}
+#inkDialog [data-color]:before{content:'';background:var(--pen);border-radius:50%;width:19px;height:19px}
+#inkDialog [data-color][aria-pressed=true]:before{outline:1.5px solid var(--pen);outline-offset:2px}
+#inkDialog select{width:auto;padding:0 3px;background:#f4f8f5}
+.inkViewport{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:18px;user-select:none;
+  -webkit-user-select:none;-webkit-touch-callout:none;background:radial-gradient(#b1cfc399 .8px,transparent .9px) 0 0/16px 16px}
+.inkPaper{position:relative;background:white;width:min(100%,980px);margin:auto;box-shadow:0 3px 20px #254a381c}
+.inkPaper>*{display:block;width:100%;height:auto;pointer-events:none}
+.inkPaper .inkLayer{position:absolute;inset:0;height:100%;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.inkLayer[data-tool]{pointer-events:all;touch-action:none;cursor:crosshair}
+.inkLayer[data-tool=move]{touch-action:auto;cursor:grab}
+.inkLayer[data-tool=erase] polyline{pointer-events:stroke}
+.inkFoot{padding-bottom:max(8px,env(safe-area-inset-bottom));gap:4px}
+#inkDialog .inkFoot button{background:#f2f7f4;min-width:40px}
+#inkDialog #inkPlus,#inkDialog #inkMinus{font-size:20px}
+@media(max-width:940px){
+  #inkDialog{--ink-edge:8px}
+  #inkTools{gap:4px;justify-content:space-evenly}
+  .inkGroup+.inkGroup{padding:0;border-left:none}
+  #inkDialog .inkGroup button{padding:0 7px;font-size:13px}
+  .inkViewport{padding:8px}
+}
+@media(max-width:650px){
+  .modal[data-kind=sub] .modal-h{gap:6px}
+  .modal[data-kind=sub] .modal-h h3{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .modal[data-kind=sub] .modal-h .btn{padding:8px}
+  .modal[data-kind=sub] .modal-h .spacer{display:none}
+  #subStatus{display:none}
+  .inkHead{gap:5px}
+  #inkDialog .inkHead button{padding:0 7px}
+  .inkHead strong{font-size:14px}
+  #inkState,#inkHint{font-size:12px}
+  #inkDialog .inkGroup:first-child{width:100%;justify-content:space-between}
+  #inkDialog .inkGroup:first-child button{flex:1;padding:0 2px;gap:3px}
+  #inkDialog .inkGroup button{padding:0 6px}
+  #inkDialog button[data-color]{width:34px}
+  .inkGroup svg{width:17px;height:17px}
+}
+@media(max-height:460px){
+  .inkHead,#inkTools,.inkFoot{padding:2px 5px}
+  #inkDialog .inkGroup button{padding:0 4px}
+  #inkDialog button,#inkDialog select{min-height:32px}
+}

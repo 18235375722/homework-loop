@@ -93,6 +93,10 @@ CREATE TABLE IF NOT EXISTS audits(
 CREATE TABLE IF NOT EXISTS trials(
  task_id INTEGER PRIMARY KEY, manual REAL, assisted REAL, cost REAL, note TEXT
 );
+CREATE TABLE IF NOT EXISTS sheet_ink(
+  sid INTEGER PRIMARY KEY, rev INTEGER NOT NULL, marks TEXT NOT NULL,
+  paper TEXT NOT NULL, actor INTEGER NOT NULL, updated TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS lessons(
  id INTEGER PRIMARY KEY, task_id INTEGER, point TEXT, title TEXT, guide TEXT, cards TEXT, published TEXT
 );
@@ -547,6 +551,7 @@ def del_sub(sid):
     c.execute("DELETE FROM grade_jobs WHERE sid=?", (sid,))
     c.execute("DELETE FROM audits WHERE item_id IN (SELECT id FROM v_items WHERE sub_id=?)", (sid,))
     c.execute("DELETE FROM grade_events WHERE sid=?", (sid,))
+    c.execute("DELETE FROM sheet_ink WHERE sid=?", (sid,))
     c.execute("DELETE FROM items WHERE sub_id=?", (sid,))
     c.execute("DELETE FROM subs WHERE id=?", (sid,))
     c.execute("UPDATE tasks SET handout_html='', handout_n=-1 WHERE id=?", (tid,))
@@ -557,7 +562,8 @@ def del_sub(sid):
 
 def sub_detail(sid):
     c = conn()
-    s = c.execute("SELECT * FROM v_subs WHERE id=?", (sid,)).fetchone()
+    s = c.execute("SELECT s.*, EXISTS(SELECT 1 FROM sheet_ink WHERE sid=s.id AND marks!='[]') AS has_ink "
+                  "FROM v_subs s WHERE s.id=?", (sid,)).fetchone()
     if not s:
         c.close()
         return None
@@ -667,7 +673,8 @@ def list_subs(task_id):
 def my_subs(task_id, uid):
     c = conn()
     rows = c.execute(
-        "SELECT * FROM v_subs WHERE task_id=? AND uid=? ORDER BY id", (task_id, uid)
+        "SELECT s.*, EXISTS(SELECT 1 FROM sheet_ink WHERE sid=s.id AND marks!='[]') AS has_ink "
+        "FROM v_subs s WHERE task_id=? AND uid=? ORDER BY id", (task_id, uid)
     ).fetchall()
     c.close()
     return add_ranges(list(reversed(_with_attempt(rows))))      # 最新的排最前

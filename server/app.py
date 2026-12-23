@@ -22,7 +22,7 @@ from PIL import Image
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import agent, config, db, grader, studio, previews
+from . import agent, config, db, grader, studio, previews, ink
 
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
@@ -341,7 +341,7 @@ def state(request: Request, task_id: int = 0):
             "ok": True, "view":teaching_view(u), "role": "student", "name": u["name"], "username": u["username"],
             "task": {k: task[k] for k in ("id", "code", "title", "subject", "deadline")} if task else None,
             "tasks": [{k: t[k] for k in ("id", "code", "title", "subject", "deadline")} for t in tasks],
-            "subs": [{k: s[k] for k in ("id", "at", "status", "score", "note", "photo", "attempt", "verify", "bounds")} for s in subs],
+            "subs": [{k: s[k] for k in ("id", "at", "status", "score", "note", "photo", "attempt", "verify", "bounds", "has_ink")} for s in subs],
         }
 
     tasks = []
@@ -633,24 +633,24 @@ def sub_detail(request: Request, sid: int):
 
 
 @app.post("/api/items/{item_id}/fix")
-async def fix_item(request: Request, item_id: int, payload: dict):
+def fix_item(request: Request, item_id: int, payload: dict):
     if not need(request, "teacher"):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     sid = db.fix_item(item_id, bool(payload.get("correct")), me(request)["id"])
     if sid is None:
         return JSONResponse({"ok": False, "error": "题目不存在"}, status_code=404)
-    return {"ok": True, "sub": db.sub_detail(sid)}
+    return sub_detail(request, sid)
 
 
 @app.post("/api/items/{item_id}/del")
-async def del_item(request: Request, item_id: int):
+def del_item(request: Request, item_id: int):
     """老师删掉模型多补出来的题（照片边缘残缺那类），分数会自动重算。"""
     if not need(request, "teacher"):
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     sid = db.del_item(item_id)
     if sid is None:
         return JSONResponse({"ok": False, "error": "题目不存在"}, status_code=404)
-    return {"ok": True, "sub": db.sub_detail(sid)}
+    return sub_detail(request, sid)
 
 
 @app.post("/api/subs/{sid}/notify")
@@ -938,6 +938,7 @@ def handout(request: Request, task_id: int = 0, force: int = 0, named: bool = Fa
 
 
 studio.register(app, need, STATIC)
+ink.register(app, need, STATIC)
 
 
 if __name__ == "__main__":
