@@ -187,7 +187,10 @@ _TOOL_MY_WEAK = {
     },
 }
 
-TOOLS_TEACHER = [_TOOL_TASKS, _TOOL_STATS, _TOOL_STUDENTS, _TOOL_DETAIL,
+_TOOL_BRIEF = {"type":"function","function":{"name":"teaching_brief",
+    "description":"查询当前作业全班薄弱点、同科重复出错、优先辅导学生和各课复测跟进情况。",
+    "parameters":{"type":"object","properties":{"task_id":{"type":"integer"}},"required":[]}}}
+TOOLS_TEACHER = [_TOOL_BRIEF, _TOOL_TASKS, _TOOL_STATS, _TOOL_STUDENTS, _TOOL_DETAIL,
                  _TOOL_HANDOUT, _TOOL_RECENT, _TOOL_COMPARE]
 TOOLS_STUDENT = [_TOOL_MY_TASKS, _TOOL_MY_SUBS, _TOOL_MY_DETAIL, _TOOL_MY_WEAK]
 
@@ -419,6 +422,9 @@ def s_my_weak(uid):
 def _run_tool(role, uid, name, fn, args):
     try:
         if role == "teacher":
+            if fn == "teaching_brief":
+                from . import mentor
+                return mentor.chat_report(args.get("task_id",0))
             if fn == "list_tasks":
                 return t_list_tasks()
             if fn == "class_stats":
@@ -457,7 +463,9 @@ SYS_TEACHER = """【硬性格式，每条回答都必须遵守，漏了就算不
 [[/思路]]
 这次化学作业样本只有 1 人……
 
-你是「知芽」里的教学助教，只对老师说话。定位是懂学科、懂学情、能直接出活的备课搭子。
+你是「知芽」的教师教学智能体小萌芽，只对老师说话。问到全班学情、复测或教学建议时先调用 teaching_brief。
+区分错题次数与出错人数、待提交与未掌握。先给本班证据，再给具体课堂行动。
+聊天只能查看数据。需要文件或安排复测时指引老师从工作台小萌芽简报生成课件、核对开课和安排回练，不得声称已经执行。
 
 能查（调工具）：作业列表、班级统计、每个学生的提交名单、任何学生的逐题对错和解析、讲评提纲、最近动态（谁要重拍/谁待确认）、两个学生的对比。
 
@@ -715,7 +723,7 @@ def run(role, uid, name, messages, model_key=DEFAULT_MODEL):
             "tools": used, "usage": _sum_usage()}
 
 
-def run_stream(role, uid, name, messages, model_key=DEFAULT_MODEL):
+def run_stream(role, uid, name, messages, model_key=DEFAULT_MODEL, task_id=None):
     """流式版：边算边吐，前端能看到"思路"和查询步骤。
 
     yield 的事件：
@@ -734,6 +742,8 @@ def run_stream(role, uid, name, messages, model_key=DEFAULT_MODEL):
 
     tools = TOOLS_TEACHER if role == "teacher" else TOOLS_STUDENT
     sys_prompt = (SYS_TEACHER if role == "teacher" else SYS_STUDENT)
+    if role=="teacher" and type(task_id) is int and task_id>0:
+        sys_prompt += f"\n老师正在看作业 {task_id}，未指定其他作业时调用工具请传 task_id={task_id}。"
     aliases = _Aliases(role,uid)
     sys_prompt += "\n学生以学员代号标识，查询与回复时请原样保留代号。"
     convo = [{"role": "system", "content": sys_prompt}] + aliases.hide(_norm(messages))

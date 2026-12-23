@@ -1,0 +1,113 @@
+/* 小萌芽固定在班级栏的预留位置，也可拖到左右两侧。 */
+.tutorSlot{display:block;flex:0 0 108px;width:108px;height:42px}
+#tutor{padding:0;animation:none;z-index:78}
+#tutor span{display:none}
+#tutor .budFace{width:94%;height:94%;flex:none}
+.teacherMode #tutor:not(.dragged):not(.grabbing){
+  top:var(--bud-y,10px)!important;left:var(--bud-x,auto);right:20px;bottom:auto;height:42px;width:108px;
+  background:linear-gradient(110deg,#edfaea,#f3fbf8);border:1px solid #c7e9d8;border-radius:22px;
+  box-shadow:0 2px 5px #125c3a08;cursor:pointer;gap:5px;padding:0 11px 0 4px}
+.teacherMode #tutor:not(.dragged) .budFace{width:39px;height:39px}
+.teacherMode #tutor:not(.dragged) span{display:block;font-size:14px;color:#105b47;font-weight:650;white-space:nowrap}
+#tutor.unread:after{content:"";position:absolute;width:10px;height:10px;border:2px solid white;border-radius:50%;top:0;right:1px;background:#f39040}
+#tutor:hover{filter:brightness(.98)}
+#tutor:focus-visible{outline:3px solid #35bd85;outline-offset:2px}
+.budHero .focusText{max-width:68%;padding-top:19px}
+.nextAction.budHero h2{font-size:clamp(22px,1.9vw,29px);margin:6px 0}
+.nextAction.budHero p{line-height:1.7;max-width:560px;margin-bottom:15px}
+.nextAction.budHero .btn.red{color:#124936;background:#dbf8b4;box-shadow:none;min-height:41px}
+.budBy,.budAlert{cursor:pointer;display:flex;align-items:center;text-align:left;background:none;font:inherit;border:0;gap:9px;padding:0}
+.budBy{font-size:14px;font-weight:600;color:#d8f8c4;letter-spacing:.04em}
+.budBy .budFace{height:34px;width:34px;background:#fff;border-radius:48%}
+.budBy span{font-size:12px;color:#ddf5e8;letter-spacing:0;border-left:1px solid #b7f7d24a;padding-left:10px;font-weight:400}
+.budAlert{width:100%;padding:11px 28px;background:#f0f9ee;color:#305743;font-size:13px;border-bottom:1px solid #deecdf}
+.budAlert i{width:7px;height:7px;border-radius:50%;background:#e69845;flex:none}
+.budAlert b{margin-left:auto;display:flex;align-items:center;gap:6px;font-weight:600;color:#08795c}
+.budAlert b .ico{width:16px}
+.mentorPrep{margin:0 0 14px}
+.modal[data-kind=mentor]{max-width:810px;padding-top:0}
+.modal[data-kind=mentor] .modal-h{position:sticky;top:0;z-index:4;background:white;padding:14px 0 12px;margin:0}
+.budTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-radius:14px;padding:4px;background:#eef5ef;gap:4px}
+.budTabs button{font:inherit;border:0;border-radius:10px;background:none;font-weight:550;color:#567164;min-height:41px;cursor:pointer}
+.budTabs [aria-pressed=true]{background:white;color:#087557;box-shadow:0 2px 6px #0d583617}
+.budSource,.budTitle span,.budLesson small,.budFoot,.budLearner small{font-size:12px;color:var(--ink3)}
+.budSource{padding:14px 0 12px;line-height:1.65}
+.budIntro{display:flex;gap:16px;align-items:center;background:radial-gradient(ellipse at 0 0,#dcf6d6,transparent 75%),#eff9f3;border:1px solid #d4efde;padding:19px 21px;border-radius:17px}
+.budIntro .budFace{width:70px;flex:none}
+.budIntro h3{font-size:20px;line-height:1.5;color:#114b39}
+.budIntro p,.budLesson p,.budEvidence p,.budLearner p,.budPlan p,.budPrepare p{color:#466458;font-size:14px;line-height:1.7;margin:5px 0}
+.budMetrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:18px 0 15px}
+.budMetrics>div{border-left:1px solid var(--line);padding:0 14px}
+.budMetrics>div:first-child{border:0;padding-left:5px}
+.budMetrics span{font-size:13px;color:var(--ink3)}
+.budMetrics b{display:block;font-size:22px;line-height:1.6;color:#184b3b;font-variant-numeric:tabular-nums}
+.budPrepare,.budPlan{border:1px solid var(--line);padding:16px 18px;background:#fcfdf9;border-radius:15px}
+.budPrepare p{font-size:13px;margin:10px 0 0}
+.budPrepare label{display:flex;align-items:center;gap:7px;cursor:pointer;color:var(--brand-d);font-size:14px;margin-top:10px}
+.budPrepare input{width:17px;height:17px;accent-color:var(--brand)}
+.budTitle,.budChat{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.budTitle{margin:20px 0 8px}
+.budTitle h3{font-size:16px}
+.budChart{margin:15px 0 17px}
+.budChart>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(76px,auto);gap:14px;align-items:center;margin:12px 0;font-size:14px}
+.budChart span{height:10px;border-radius:8px;background:#e5efea;overflow:hidden}
+.budChart i{display:block;background:#30a681;border-radius:8px;height:100%}
+.budChart div:first-child i{background:#eaa255}
+.budChart strong{text-align:right}
+.budChart b,.budChart strong{font-weight:550}
+.budEvidence,.budLearner,.budLesson{border-top:1px solid var(--line);padding:12px 0;line-height:1.65;font-size:14px}
+.budLesson .budTitle{margin:2px 0}
+.budLesson .row,.budLearner .row{margin-top:12px}
+.budEvidence summary,.budLearner summary{cursor:pointer;color:#1d5341}
+.budLearner summary span{margin-left:14px}
+.budLearner summary em{float:right;font-style:normal;color:#985219;border-radius:8px;background:#fff3df;padding:1px 7px;font-size:12px}
+.budFoot{line-height:1.7;margin:13px 0}
+.budTrend{padding:14px 16px;background:#f0f8f3;border-radius:12px;line-height:1.65;margin-bottom:15px;font-size:14px}
+.budTrend p{margin:5px 0}
+.budTrend small{color:var(--ink3)}
+.budChat{padding-top:13px;margin-top:15px;border-top:1px solid var(--line)}
+#budFind,#budGroup{width:auto;min-width:0;max-width:100%;padding:11px;border-radius:10px;font:inherit;border:1px solid var(--line);margin:0 0 12px}
+#budFind{flex:1}
+.budTrace{margin:5px 0;padding:10px;border-radius:9px;background:#f3f8f4;font-size:13px}
+.budTrace span{color:var(--brand);font-weight:650;letter-spacing:.08em}
+.budPlan{margin:10px 0 16px}
+.budPlan span{color:#116148;background:#e5f4ea;padding:6px 10px;font-size:13px;border-radius:10px}
+#projector .budChart>div{font-size:clamp(16px,2.3vw,35px);margin:2vh auto}
+#projector .budChart span{background:#ffffff38}
+@media(max-width:980px){
+ .teacherMode .tutorSlot{flex:0 0 38px;height:38px;width:38px}
+ .teacherMode #tutor:not(.dragged):not(.grabbing){border-radius:50%;width:38px;height:38px;padding:0}
+ .teacherMode #tutor:not(.dragged) span{display:none}
+ .teacherMode #tutor:not(.dragged) .budFace{width:36px;height:36px}
+}
+@media(max-width:760px){
+ .budHero .focusText{max-width:100%;padding:15px}
+ .budHero .bookArt{opacity:.85;width:29%;top:43%}
+ .nextAction.budHero h2{font-size:19px;max-width:83%}
+ .nextAction.budHero p{font-size:13px;max-width:78%;margin:6px 0 12px}
+ .budBy{font-size:13px}
+ .budBy .budFace{width:30px;height:30px}
+ .budAlert{padding:10px 13px;font-size:12px;gap:5px;flex-wrap:wrap}
+ .modal[data-kind=mentor] .modal-h{top:-12px;padding-top:18px}
+ .budIntro{gap:9px;padding:12px}
+ .budIntro .budFace{width:46px}
+ .budIntro h3{font-size:16px}
+ .budIntro p,.budEvidence,.budTabs button,.budChart>div,.budPrepare label{font-size:13px}
+ .budTabs button{padding:0 2px}
+ .budMetrics>div{padding:0 7px}
+ .budMetrics span{font-size:11px}
+ .budMetrics b{font-size:17px}
+ .budChart>div{gap:7px}
+ .budPrepare,.budPlan{padding:12px}
+ .budPrepare .btn{font-size:13px;padding:9px 12px}
+ .teacherMode .scopeBar{gap:7px}
+ .teacherMode .scopePick{flex:0 1 auto}
+ .teacherMode .scopeBar .spacer{min-width:0}
+ .teacherMode .scopeBar .profileBtn,.teacherMode .scopeBar .rollShortcut{flex:none}
+}
+@media(max-width:390px){
+ .teacherBar .logo .emblem{display:none}
+ .teacherMode .scopePick+.scopePick{padding-left:5px}
+ .teacherMode .scopeBar{gap:5px}
+}
+@media print{#tutor,.budAlert,.mentorPrep{display:none!important}}

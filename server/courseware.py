@@ -58,8 +58,27 @@ def outline(l, warmup=0, include=False):
             raise HTTPException(400,'不能混入另一类班级数据')
         recall(l['opener'])
     e=l['example']
+    brief=e.get('brief')
+    if brief:
+        focus=brief['focus']
+        add('本班的学习地图',f"已定稿 {brief['final']} / {brief['total']} 人",
+            '条形长度表示做过该考点的同学中，至少答错一次的比例。',
+            '先请全班判断哪一步最容易错。仅使用每人最新定稿，考点之间可能有同一位学生。','map')
+        pages[-1]['bars']=[dict(name=x['point'],n=x['affected'],total=x['asked']) for x in focus]
+        p=focus[0]
+        trend=p.get("trend")
+        if trend and trend["n"]>=3:
+            add("同一批同学，两次练习",f"上次 {trend['before']} 人出错，这次 {trend['now']} 人出错",
+                f"两次都做过这个考点的有 {trend['n']} 人。题目不同，请关注解题方法。",
+                f"同一批人中，{trend['improved']} 人从出错变为全对，{trend['slipped']} 人从全对变为出错。"
+                "请学生回想上一次的关键步骤。不要将题目难度差异归因为遗忘。")
+        add('今天要解决的问题',f"怎样做对「{p['point']}」，还能自己检查？",
+            '先独立再现，再找错因，最后换一道新题验证。',
+            f"用 2 分钟引入。首要考点有 {p['affected']} 人出错，{p['repeat']} 人在之前的同科作业也错过。"
+            "建议主例题 8 分钟，其他易错点各 4 分钟，分层练习 6 分钟，核对与小结 5 分钟。")
     if e.get('stem'):
-        add('先独立做一遍',e['stem'],'把决定解法的条件圈出来，暂时不要对答案。','留出 1 分钟。请两名同学说说各自先看到了哪个条件。')
+        source='同考点新例题' if e.get('generated') else '先独立做一遍'
+        add(source,e['stem'],'把决定解法的条件圈出来，暂时不要对答案。','留出 1 分钟。请两名同学说说各自先看到了哪个条件。')
         if e.get('wrong'):
             paired('这个答案能成立吗？',e['stem'],e['wrong'],'这是曾经出现的作答。请用题目条件检验它。','只展示匿名作答。先听理由，再揭晓答案。','contrast')
         if e.get('answer'):
@@ -67,12 +86,24 @@ def outline(l, warmup=0, include=False):
     if demo and e.get('stem') in WORKED and WORKED[e['stem']]!=l['guide']:
         add('怎样把未知数单独留下？',WORKED[e['stem']],'为什么等号两边需要做相同的运算？','先让学生解释逆运算，再展示代入检验。')
     add('关键一步怎么做？',l['guide'],'合上笔记，用自己的话重新解释这一步。','边说边板书。再请学生说明换一个条件时，应当如何调整方法。')
+    if brief:
+        for i,x in enumerate(e.get('more',[]),2):
+            add(f"第 {i} 个易错点 · "+x['point'][:14],x['stem'],
+                '同考点新例题，先独立作答。' if x.get('generated') else '先说出决定解法的条件，再写答案。',
+                f"有 {x['affected']} 人在这一考点答错。主要错因是{x['cause']}。给出 60 秒思考时间。")
+            if x.get('wrong'):
+                paired('找出这个作答的问题',x['stem'],x['wrong'],'这个作答满足题目中的每个条件吗？','先请学生反驳，再让同伴补全解法。','contrast')
+            paired('核对结果',x['stem'],x['answer'],'对照条件标出需要修改的一步。',x['guide'],'answer')
+            add('换一个条件还能做对吗？',x['guide'],'请同桌更改一个条件，解释方法是否仍然适用。','只改变一个条件，观察学生能否解释关键步骤。')
     for i,name in enumerate(('基础','巩固','挑战')):
         add(name+'练习',l['cards'][i]['q'],'独立完成分到的题，写下关键步骤和把握程度。','分层名单仅在教师端查看。完成后请先收卷，三题答案在后面。')
     add('请先交卷','你最有把握的是哪一步？哪一步还需要检查？','在纸上写下你的判断，交卷后再看参考答案。','收齐三组答卷再翻页。老师可在知芽中登记正误和把握程度。','cover')
     for i,name in enumerate(('基础','巩固','挑战')):
         paired(name+'题参考答案',l['cards'][i]['q'],l['cards'][i]['a'],'对照你的步骤，标出第一次出现差异的地方。',l['cards'][i]['q']+'   '+l['guide'],'answer')
     add('离开教室前','下次遇到同类题，你会先检查什么？','写下一句提醒。下次复习时，先凭记忆解题，再看笔记。','提示学生查看成长计划。纸笔复测可以按到期名单打印。')
+    if brief:
+        add('课后再验证两次','独立作答 → 标出把握 → 对照订正','下次练习时间按本次作答调整，可在线完成或由老师登记。',
+            '在知芽确认开课，收齐当堂练习。答错次日再练，猜对隔两天再验，稳妥答对按三天、四天间隔跟进。复测题和名单仅教师可见。')
     return pages
 
 
@@ -105,8 +136,8 @@ def theme():
             f'<a:bgFillStyleLst>{fill*3}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>')
 
 
-def box(i,text,y,h,size,color,bold=False,note=False):
-    x,w=(42,456) if note else (66,828)
+def box(i,text,y,h,size,color,bold=False,note=False,area=None):
+    x,w=area or ((42,456) if note else (66,828))
     ph='<p:ph type="body" idx="1"/>' if note else ''
     return f"""<p:sp><p:nvSpPr><p:cNvPr id="{i}" name="Text {i}"/><p:cNvSpPr txBox="1"/><p:nvPr>{ph}</p:nvPr></p:nvSpPr>
     <p:spPr><a:xfrm><a:off x="{x*12700}" y="{y*12700}"/><a:ext cx="{w*12700}" cy="{h*12700}"/></a:xfrm>
@@ -115,6 +146,13 @@ def box(i,text,y,h,size,color,bold=False,note=False):
     <a:p><a:pPr algn="l"><a:buNone/></a:pPr><a:r><a:rPr lang="zh-CN" sz="{size*100}" b="{int(bold)}">
     <a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:latin typeface="{FONT}"/><a:ea typeface="{FONT}"/></a:rPr>
     <a:t>{xmltext(text)}</a:t></a:r></a:p></p:txBody></p:sp>"""
+
+
+def strip(i,x,y,w,h,color):
+    return (f'<p:sp><p:nvSpPr><p:cNvPr id="{i}" name="Bar {i}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+            f'<p:spPr><a:xfrm><a:off x="{x*12700}" y="{y*12700}"/><a:ext cx="{w*12700}" cy="{h*12700}"/></a:xfrm>'
+            f'<a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{color}"/></a:solidFill>'
+            '<a:ln><a:noFill/></a:ln></p:spPr></p:sp>')
 
 
 def page_xml(page,num,total):
@@ -127,12 +165,23 @@ def page_xml(page,num,total):
     size=next(v for n,v in ((14,52),(30,43),(54,35),(80,29),(116,26),(150,23)) if len(body)<=n)
     label=('知芽    模拟课堂' if page['demo'] else '知芽')+f'      {num:02} / {total:02}'
     pair=page.get('question')
-    if pair:
+    if page.get('bars'):
+        content=box(3,body,105,40,19,accent,True)
+        for j,b in enumerate(page['bars']):
+            y,i=164+j*72,10+j*4
+            fraction=b['n']/b['total']
+            content+=box(i,b['name'],y,55,19,ink,True,area=(66,244))
+            content+=strip(i+1,322,y+18,362,19,'DFEEE6')
+            content+=strip(i+2,322,y+18,max(2,round(362*fraction)),19,'168363' if j else 'D27C30')
+            content+=box(i+3,f"{b['n']} / {b['total']} 人  ·  {fraction:.0%}",y,55,18,ink,True,area=(709,205))
+    elif pair:
         content=box(6,pair,117,108,24 if len(pair)>28 else 31,ink)
         content+=box(3,body,232,136,min(size,26 if len(body)>32 else 41),accent,True)
     else:
         content=box(3,body,117,253,size,accent if style=='contrast' else ink,size>=35)
-    blocks=(box(2,page['title'],45,62,21 if cover else 32,accent if cover else ink,True)
+    blocks=(strip(7,66,23,56,6,accent)+strip(8,66,464,828,1,'488475' if cover else 'CDDFD7')
+            +strip(9,66,464,max(1,round(828*num/total)),3,accent)
+            +box(2,page['title'],45,62,21 if cover else 32,accent if cover else ink,True)
             +content
             +box(4,page['cue'],386,76,21,accent)+box(5,label,478,30,14,accent))
     return (f'<p:sld {NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="{bg}"/></a:solidFill>'

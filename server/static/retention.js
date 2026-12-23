@@ -84,6 +84,7 @@ async function startLesson(id){
   try{await postJSON(lessonUrl(id,'/start'),{});updateLessons(id,'paper')}catch(e){toast(e.message)}
 }
 function updateLessons(id,page='course'){
+  mentor.refresh();
   openLesson(id,false,page);S.recalls=null;clearDesk();
   if(S.tab==='recall')readRecalls();else loadDesk()
 }
@@ -100,7 +101,7 @@ function presentPage(i){
   stage.id='projector';
   stage.position={...lesson.deck,page:i};
   stage.innerHTML=`<div class="row">${icon('seed')} 知芽　${p.demo?'模拟课堂':''}<div class="spacer"></div><button class="glass" onclick="endProject()">退出投屏</button></div>
-    <section><small>${i+1} / ${pages.length}　 ${esc(p.title)}</small>${p.question?`<p>${esc(p.question)}</p>`:''}<h2 class="${p.body.length>52?'longSlide':''}">${esc(p.body)}</h2><p>${esc(p.cue)}</p></section>
+    <section><small>${i+1} / ${pages.length}　 ${esc(p.title)}</small>${p.question?`<p>${esc(p.question)}</p>`:''}<h2 class="${p.body.length>52?'longSlide':''}">${esc(p.body)}</h2>${p.bars?mentor.chart(p.bars):''}<p>${esc(p.cue)}</p></section>
     <div class="row"><button class="glass" onclick="presentPage(${i-1})" ${!i?'disabled':''}>上一页</button><div class="spacer"></div><button class="btn" onclick="presentPage(${i+1})" ${i===pages.length-1?'disabled':''}>下一页 ${icon('arrow')}</button></div>`;
   if(!stage.isConnected)document.body.appendChild(stage);
 }
@@ -131,7 +132,7 @@ function signalAdvice(p){
   if(p.warmup)return (p.delayed?'延时验证 ':'课前回练 ')+p.due;
   return ({自信答错:'请学生解释理由，用反例检查误解。',由对转错:'遮住笔记，让学生回忆上次用过的方法。',连续答错:'先拆成一步，个别核对关键条件。',首轮答错:'先核对第一处偏差。',猜对待验:'换个情境，请学生独立说明理由。',刚刚改对:'下次抽查解题依据。',连续答对:'尝试迁移到新情境。'})[p.signal]||'按计划复测。';
 }
-async function warmupEditor(id){
+async function warmupEditor(id,auto=false){
   if(paperCount())return toast('请先保存纸笔登记');
   const session=S;
   try{
@@ -157,6 +158,7 @@ async function warmupEditor(id){
         for(const k of ['q','a','tip']){f.elements[k].value=w[k];f.elements['v'+k].value=w.verify[k]}
       }catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='换情境出题'}
     };
+    if(auto)b.click();
     f.onsubmit=async e=>{
       e.preventDefault();if(f.busy||b.disabled)return;f.busy=true;
       try{const result=await postJSON(lessonUrl(id,'/warmup'),{...Object.fromEntries(new FormData(f)),verify:Object.fromEntries(['q','a','tip'].map(k=>[k,f.elements['v'+k].value])),uids:roster.map(p=>p.uid)});

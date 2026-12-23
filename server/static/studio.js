@@ -164,10 +164,14 @@ function sequence(d){
   else if(next)nextAction=[4,`${next.point} · 课后跟进`,`${next.n} 名学生中，${next.completed} 人已完成三轮练习。查看每名学生的作答变化。`,'查看进度',enter(next,'follow')];
   else nextAction=[2,p.wrong?`优先讲评 · ${p.point}`:'准备拓展练习',p.wrong?`${p.affected} 人在这个考点出错，主要错因是${p.cause}。`:'已定稿题目全部答对，可以选择考点准备挑战题。','备课与生成 PPT',start,'讲评提纲','openPrint()'];
   const [stage,title,note,label,action,other,link]=nextAction;
+  const briefing=mentor.hero();
   return `<section class="journey">
+    <div id="mentorHero">${briefing}</div>
+    <div class="defaultNext" ${briefing?'hidden':''}>
     <div class="nextAction">${bookArt()}<div class="focusText"><div class="field-label"><i></i>下一步　/　${steps[stage][0]}</div>
       <h2>${esc(title)}</h2><p>${esc(note)}</p><div class="row"><button class="btn" onclick="${action}">${label} ${icon('arrow')}</button>
       ${other?`<button class="glass" onclick="${link}">${other}</button>`:''}</div></div></div>
+    </div>
     <nav class="journeySteps" aria-label="本次作业教学进度">${steps.map(([name,count,onclick,done],i)=>`<button class="phase ${stage===i?'current':done?'passed':''}" onclick="${onclick}" ${stage===i?'aria-current="step"':''}>
       <i>${done&&stage!==i?icon('check'):i+1}</i><span><b>${name}</b><small>${count}</small></span></button>`).join('')}</nav>
   </section>`;
@@ -214,7 +218,7 @@ function lessonPanel(){
   if(S.tab==='week')return weekView(d.week);
   if(S.tab==='quality')return qualityView(d.quality);
   const all=S.tab==='lessons';
-  return `${all?'':sequence(d)}
+  return `${all?'<button class="btn red mentorPrep" onclick="mentor.open()">小萌芽 · 按全班学情备课</button>':sequence(d)}
     <div class="deskGrid">${topicList(d,all)}${courseList(d,all)}</div>
     ${d.points.length?`<details class="card heatFold" ontoggle="if(this.open&&!this.querySelector('.heat'))this.insertAdjacentHTML('beforeend',heatView(S.desk))">
       <summary>${icon('grid')}知识点热力图 <small>${d.people.length} 人 · ${d.points.length} 个考点</small>${icon('down')}</summary></details>`:''}`;
@@ -526,6 +530,7 @@ async function openLesson(id,showChart=false,page='course'){
     panel(l.point+' · 讲评课',`
       ${l.taught?`<nav class="lessonTabs" aria-label="讲评课操作">${sections.map(([key,title])=>`<button data-page="${key}" onclick="lessonPane('${key}')">${title}</button>`).join('')}</nav>`:''}
       <section data-pane="course">${lessonHeader(l)}
+      ${l.example?.brief?mentor.plan(l):''}
       <div class="row"><button class="btn" onclick="printLesson()">${l.taught?'打印到期练习':'打印当堂练习'}</button>
       ${l.taught?`<button class="btn" onclick="lessonPane('paper')">纸笔登记 · ${due.length} 人</button>`:''}</div>
       <h3 class="sectionTitle">讲解要点</h3>

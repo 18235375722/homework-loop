@@ -24,11 +24,11 @@ from PIL import Image
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import agent, config, db, grader, studio, previews, ink, drafts
+from . import agent, config, db, grader, studio, previews, ink, drafts, mentor
 
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
-app = FastAPI(title="知芽", docs_url=None, redoc_url=None)
+app = FastAPI(title="知芽", docs_url=None, redoc_url=None, lifespan=mentor.lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -190,7 +190,7 @@ async def agent_stream(request: Request):
 
     def gen():
         try:
-            for ev in agent.run_stream(u["role"], u["id"], u["name"], msgs, key):
+            for ev in agent.run_stream(u["role"], u["id"], u["name"], msgs, key, task_id=body.get("task_id")):
                 yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
         except agent.AgentError as e:
             yield "data: " + json.dumps({"type": "error", "text": str(e)}, ensure_ascii=False) + "\n\n"
@@ -968,6 +968,7 @@ def handout(request: Request, task_id: int = 0, force: int = 0, named: bool = Fa
 studio.register(app, need, STATIC)
 ink.register(app, need, STATIC)
 drafts.register(app, need, STATIC)
+mentor.register(app, need, STATIC)
 
 
 if __name__ == "__main__":

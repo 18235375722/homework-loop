@@ -176,6 +176,13 @@ input:focus{border-color:var(--brand-line);background:#fff}
   .top .title{max-width:46%}
 }
 @media(max-width:820px),(pointer:coarse){.top{backdrop-filter:none;background:#fbfbfc}}
+.lessonTool{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:#f1f9f2;font-size:13px;line-height:1.6;color:#275849}
+.lessonTool[hidden]{display:none}
+.lessonTool>div{min-width:0}
+.lessonTool strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lessonTool button{padding:9px 14px;background:#067757;color:white;border:0;border-radius:10px;cursor:pointer;font:inherit;white-space:nowrap}
+.lessonTool button:disabled{opacity:.7;cursor:progress}
+@media(max-width:680px){.lessonTool{padding:8px 12px;font-size:12px}.lessonTool button{padding:8px 10px}.lessonTool small{display:block;max-height:3.2em;overflow:hidden;font-size:12px}}
 </style>
 </head>
 <body>
@@ -203,6 +210,7 @@ input:focus{border-color:var(--brand-line);background:#fff}
         <select id="model" onchange="switchModel(this.value)"></select>
       </div>
     </div>
+    <div class="lessonTool" id="lessonTool" hidden></div>
     <div id="feed"><div class="feed-in" id="flow"></div></div>
     <div class="composer">
       <div class="composer-in">
@@ -263,6 +271,7 @@ function splitThink(t){
 }
 
 const TOOL_NAME = {
+  teaching_brief:'全班教学简报',
   list_tasks:'作业列表', class_stats:'班级统计', student_list:'提交名单', student_detail:'学生逐题',
   handout:'讲评提纲', recent_activity:'最近动态', compare_students:'两人对比',
   my_tasks:'我的作业', my_submissions:'我的提交', my_detail:'我的逐题', my_weak_points:'我的薄弱点',
@@ -347,7 +356,7 @@ function welcomeHTML(){
   const t = S.role === 'teacher';
   const cards = t ? [
     ['学情速览', '这份作业这班整体怎么样，哪块最弱'],
-    ['设计讲评课', '按错题排一节 40 分钟的讲评课'],
+    ['整课 PPT', '按本班错题生成讲解、练习和授课备注'],
     ['出练习题', '针对最弱的知识点出 6 道变式题，附答案'],
     ['写评语', '给几个学生写作业评语，语气温和一点'],
   ] : [
@@ -368,6 +377,7 @@ function welcomeHTML(){
 
 function quick(i){
   const t = S.role === 'teacher';
+  if(t&&i===1&&S.brief){$('input').value='根据这次作业的全班学情生成整课 PPT';send();return}
   const qs = t
     ? ['这份作业这班整体怎么样？哪块最弱，下节课怎么讲？',
        '按错题给我排一节 40 分钟的讲评课：讲哪几题、怎么讲、留什么作业。',
@@ -465,6 +475,60 @@ function onKey(e){
   if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); send(); }
 }
 
+let briefTimer;
+function paintTool(){
+  const r=S.brief,bar=$('lessonTool');
+  if(!r||!bar)return;
+  const ready=r.deck.state==='ready',busy=r.deck.state==='working';
+  bar.hidden=false;
+  bar.innerHTML=`<div><strong>${esc(r.title)} · ${r.final}/${r.total} 人定稿</strong>
+    <small>${esc(r.headline)}　${r.duePeople} 人有到期练习</small></div>
+    ${r.points[0]?.wrong?`<button onclick="deckAction()" ${busy?'disabled':''}>${ready?'下载 PPT':busy?'备课中…':r.deck.state==='failed'?'重试备课':'生成 PPT'}</button>`:''}`;
+}
+async function readBrief(){
+  if(S.role!=='teacher')return;
+  clearTimeout(briefTimer);
+  try{
+    const id=tabSession.view.task||(await api('/api/state')).task?.id;
+    if(!id)return;
+    S.brief=await api('/api/mentor/'+id);
+    tabSession.view.task=id;
+    paintTool();
+    if(S.brief.deck.state==='working')briefTimer=setTimeout(readBrief,2200);
+  }catch(e){
+    if(S.brief?.deck.state==='working')briefTimer=setTimeout(readBrief,6000);
+  }
+}
+async function deckAction(){
+  const r=S.brief;
+  if(!r||r.deck.state==='working')return;
+  if(r.deck.state!=='ready'){
+    $('input').value='根据这次作业的全班学情生成整课 PPT';
+    return send();
+  }
+  try{
+    const resp=await tabSession.request('/api/lesson/'+r.deck.id+'/slides.pptx');
+    if(!resp.ok)throw new Error('课件暂时无法下载');
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(await resp.blob());
+    link.download='知芽-'+r.subject+'讲评课.pptx';link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  }catch(e){toast(e.message)}
+}
+async function generateDeck(){
+  const r=S.brief;
+  if(!r.points[0]?.wrong)return r.why+' 还没有定稿错题，暂时不生成讲评课。';
+  const detail=r.why+'\n\n';
+  if(r.deck.state!=='ready'&&r.deck.state!=='working'){
+    r.deck=await api('/api/mentor/'+r.tid+'/prepare',{method:'POST',body:JSON.stringify({fingerprint:r.fingerprint})});
+    paintTool();
+    clearTimeout(briefTimer);
+    briefTimer=setTimeout(readBrief,1500);
+  }
+  return detail+(r.deck.state==='ready'?'课件已备好，可以点击上方「下载 PPT」。':'已开始备课，完成后上方会出现「下载 PPT」。')+
+    '课件包含班级学习地图、匿名例题、分层练习和教师备注。请在工作台的「备课与授课」核对后开课。复测题会单独保留。';
+}
+
 async function send(){
   const box = $('input');
   let text = (box.value || '').trim();
@@ -499,9 +563,17 @@ async function send(){
     .map(x => ({role:x.role, content:x.content}));
 
   try{
+    if(S.role==='teacher'&&!imgs.length&&/(生成|做|制作|准备).*(ppt|课件)/i.test(text)&&!/(不|别|先不要|如何|怎么|吗|[?？])/.test(text)){
+      if(!S.brief)await readBrief();
+      if(S.brief){
+        ai.tools=['teaching_brief'];
+        ai.content=await generateDeck();
+        ai.streaming=false;S.busy=false;paint();saveSessions();return;
+      }
+    }
     const resp = await tabSession.request('/api/agent/stream', {
       method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin',
-      body: JSON.stringify({messages: payload, model: S.model, view:S.view})
+      body: JSON.stringify({messages: payload, model: S.model, view:S.view,task_id:tabSession.view.task})
     });
     if (!resp.ok || !resp.body){
       let e = '连接失败';
@@ -604,10 +676,11 @@ async function boot(){
       (textOnly.length ? `<optgroup label="纯文本">${textOnly.map(opt).join('')}</optgroup>` : '');
   }
   loadSessions();
+  readBrief();
   $('input').focus();
 }
 
-tabSession.remember(()=>({chat:S.cur}));
+tabSession.remember(()=>({chat:S.cur,task:tabSession.view.task}));
 if(tabSession.active)boot();
 else renderLogin();
 </script>

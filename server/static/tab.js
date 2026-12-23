@@ -19,7 +19,9 @@ const tabSession=(()=>{
     }catch{}
   }else if(location.pathname==='/agent'){
     const invite=take(handoff);
-    if(window.opener&&nav?.type==='navigate')key=invite||'';
+    if(window.opener&&nav?.type==='navigate'&&invite){
+      try{const link=JSON.parse(invite);key=link.key;view.task=link.task}catch{}
+    }
   }
   history.scrollRestoration='manual';
   function notify(){
@@ -69,10 +71,10 @@ const tabSession=(()=>{
     try{await pending}catch{}finally{clearTimeout(timeout)}
     lock();
   }
-  function tutor(){
+  function tutor(task){
     if(!key)return;
     // 仅主动点开小助教时，新窗口可以读取这一次交接。
-    try{sessionStorage.setItem(handoff,key)}catch{}
+    try{sessionStorage.setItem(handoff,JSON.stringify({key,task}))}catch{}
     try{window.open('/agent','_blank')}finally{take(handoff)}
   }
   return {request,login,logout,tutor,get active(){return !!key},view,remember(fn){readView=fn}};

@@ -218,6 +218,24 @@ def mark(c, lid, uid, step, response, paper, *, simulated_at=None, confidence=''
     return dict(correct=ok,answer=card['a'],due=due if days else following,tip=target['tip'] or target['guide'])
 
 
+def save_lesson(c, task, point, people, cards, guide, sample, planned):
+    lid=c.execute("INSERT INTO lessons(task_id,point,title,guide,cards,published) VALUES(?,?,?,?,?,?)",
+                  (task["id"],point,task["title"],clean(guide,500),
+                   json.dumps(cards,ensure_ascii=False),db.now())).lastrowid
+    if planned:
+        c.execute("INSERT INTO lesson_plans(lesson,example,planned) VALUES(?,?,?)",
+                  (lid,json.dumps(retention.sanitized(c,sample),ensure_ascii=False),planned))
+    for student in people:
+        cell=student["cells"].get(point)
+        if not cell:
+            continue
+        w,n=cell["wrong"],cell["total"]
+        level=2 if not w else 0 if w*2>=n else 1
+        c.execute("INSERT INTO targets(lesson,uid,original,total,level,due) VALUES(?,?,?,?,?,?)",
+                  (lid,student["uid"],n-w,n,level,date.today().isoformat()))
+    return lid
+
+
 def register(app, need, static):
     def teacher(r):
         u = need(r, "teacher")
@@ -248,6 +266,13 @@ def register(app, need, static):
     def start(request:Request,lid:int):
         teacher(request)
         with closing(db.conn()) as c,c:
+            c.execute("BEGIN IMMEDIATE")
+            deck = c.execute("""SELECT d.task_id,d.fingerprint FROM mentor_decks d
+                         JOIN v_lessons l ON l.id=d.lesson WHERE l.id=?""",(lid,)).fetchone()
+            if deck:
+                from . import mentor
+                if mentor.snapshot(c,mentor.task_in(c,deck[0]))["fingerprint"] != deck[1]:
+                    raise HTTPException(409,"班级名单或定稿已更新，请回到对应作业的小萌芽简报重新备课")
             if not c.execute("""UPDATE lesson_plans SET taught=? WHERE lesson=? AND taught=''
                 AND lesson IN (SELECT id FROM v_lessons)""",(db.now(),lid)).rowcount:
                 raise HTTPException(409,'已开课或无权操作，请刷新')
@@ -390,20 +415,8 @@ def register(app, need, static):
         if prepare and sample['stem'] in {x['q'] for x in cards}:
             raise HTTPException(400,'练习和复测请勿复用例题')
         with closing(db.conn()) as c,c:
-            lid=c.execute("INSERT INTO lessons(task_id,point,title,guide,cards,published) VALUES(?,?,?,?,?,?)",
-                          (tid,p["point"],task["title"],clean(payload.get("guide"),500),
-                           json.dumps(cards,ensure_ascii=False),db.now())).lastrowid
-            if prepare:
-                c.execute("INSERT INTO lesson_plans(lesson,example,planned) VALUES(?,?,?)",
-                          (lid,json.dumps(retention.sanitized(c,sample),ensure_ascii=False),planned))
-            for student in people:
-                cell=student["cells"].get(p["point"])
-                if not cell:
-                    continue
-                w,n=cell["wrong"],cell["total"]
-                level=2 if not w else 0 if w*2>=n else 1
-                c.execute("INSERT INTO targets(lesson,uid,original,total,level,due) VALUES(?,?,?,?,?,?)",
-                          (lid,student["uid"],n-w,n,level,date.today().isoformat()))
+            lid=save_lesson(c,task,p["point"],people,cards,payload.get("guide"),sample if prepare else None,
+                            planned if prepare else None)
         return {"id":lid}
 
     @app.get("/api/lesson/{lid}")
