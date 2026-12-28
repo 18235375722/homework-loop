@@ -13,7 +13,7 @@ function scoreText(s){
 // 侧栏和移动端共用入口及权限判断。
 const teachingLinks=[
   ['studio','工作台','home'],['all','作业提交','tray'],['todo','待处理','verify'],
-  ['lessons','备课与授课','screen'],['recall','抗遗忘追踪','seed']
+  ['lessons','备课与授课','screen'],['recall','复测跟进','seed']
 ];
 const classLinks=[['class','我的班级','group'],['students','学生名单','person'],['quality','批改质量','audit'],['week','教学周报','bars']];
 const pendingSubs=()=>S.state.subs.filter(s=>['check','error','blur'].includes(s.status));
@@ -50,16 +50,16 @@ function gradeOptions(){
     <button class="btn red" onclick="setGradeModel($('gradeChoice').value);closeModal()">保存设置</button>`,'settings');
 }
 function teacherNav(){
-  const dock=[teachingLinks[0],['all','作业','tray'],['lessons','备课授课','screen'],['recall','抗遗忘','seed'],['more','更多','more']];
+  const dock=[teachingLinks[0],['all','作业','tray'],['lessons','备课授课','screen'],['recall','复测','seed'],['more','更多','more']];
   return `<aside class="sideRail"><nav aria-label="教师工作区">
-    <h4>教学</h4>${teachingLinks.map(x=>navEntry(x)).join('')}
-    <h4>学情与班级</h4>${classLinks.map(x=>navEntry(x)).join('')}
-    <h4>工具与管理</h4>${deskTools()}</nav></aside>
+    ${teachingLinks.map(x=>navEntry(x)).join('')}
+    <hr>${classLinks.map(x=>navEntry(x)).join('')}
+    <hr>${deskTools()}</nav></aside>
     <nav class="mobileDock" aria-label="移动工作区">${dock.map(x=>navEntry(x,true)).join('')}</nav>`;
 }
 function roomBar(){
   const v=S.state.view;
-  return `<header class="teacherBar"><button class="logo" aria-label="知芽教师工作台" onclick="goDesk('studio')">${brand}<small>教师端</small></button>
+  return `<header class="teacherBar"><button class="logo" aria-label="知芽教师工作台" onclick="goDesk('studio')">${brand}</button>
     <div class="scopeBar">
     ${v?`<label class="scopePick">${icon('group')}<select aria-label="切换班级" onchange="chooseRoom(Number(this.value))">
       ${v.classes.map(c=>`<option value="${c.id}" ${v.room===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select>${icon('down')}</label>
@@ -84,7 +84,7 @@ function deskHeading(){
      ${scoped&&t?`<div class="taskName"><label><h1>${esc(taskTitle||t.title)}</h1>
       ${tasks.length>1?`${icon('down')}<select aria-label="切换作业" onchange="switchTask(this.value)">${options}</select>`:''}</label>
      ${t.paper?'<span class="demoFlag" title="模拟文字测验，复测记录仅供演示">模拟数据</span>':''}</div>
-     <div class="taskMeta">${t.subject?`<span>${esc(t.subject)}</span>`:''}<span>提交码 <b>${esc(t.code)}</b></span><span>${t.deadline?'截止 '+esc(t.deadline.replace('T',' ')):'未设截止时间'}</span></div>`:
+     <div class="taskMeta">${t.subject?`<span>${esc(t.subject)}</span>`:''}<span>提交码 <b>${esc(t.code)}</b></span>${t.deadline?`<span>截止 ${esc(t.deadline.replace('T',' '))}</span>`:''}</div>`:
      `<h1>${S.tab==='studio'?'教学工作台':title}</h1>`}</div>
     ${showTools?`<div class="taskButtons">
       <button class="btn" onclick="openTaskModal()">${icon('plus')}新建作业</button>
@@ -100,37 +100,6 @@ function submissionsPanel(){
     ${rows.length?listView(rows):`<section class="card empty"><h3>${todo?'已没有待处理的提交':'还没有收到作业'}</h3>
       <p>${todo?'需要核定、重拍或重新处理的作业会出现在这里。':'学生可以在线提交，老师也可以批量上传纸质作业。'}</p>
       <button class="btn" onclick="${todo?"goDesk('studio')":S.tid?'openBatch()':'openTaskModal()'}">${todo?'返回工作台':S.tid?'批量收卷':'新建作业'}</button></section>`}`;
-}
-// 装饰画不参与交互，随容器缩放，不加载外部资源。
-function bookArt(){
-  return `<svg class="bookArt" aria-hidden="true" viewBox="0 0 370 205" fill="none">
-    <defs>
-      <linearGradient id="pagesL" x2=".9" y2=".4"><stop stop-color="#faffec"/><stop offset=".72" stop-color="#fafaea"/><stop offset="1" stop-color="#bddfc7"/></linearGradient>
-      <linearGradient id="pagesR" x2="1" y2=".24"><stop stop-color="#a2d7ba"/><stop offset=".24" stop-color="#e7f7d5"/><stop offset="1" stop-color="#fffbe3"/></linearGradient>
-      <linearGradient id="leafHi" x2=".35" y2="1"><stop stop-color="#ecffae"/><stop offset="1" stop-color="#77da95"/></linearGradient>
-      <linearGradient id="leafLo" x2="1" y2=".3"><stop stop-color="#63d89a"/><stop offset="1" stop-color="#0a916b"/></linearGradient>
-    </defs>
-    <circle cx="194" cy="117" r="104" fill="#8ddf9a" opacity=".1"/>
-    <g stroke="#d9ffba" opacity=".25"><circle cx="194" cy="117" r="123"/><ellipse cx="195" cy="118" rx="179" ry="49" transform="rotate(-19 195 118)" stroke-dasharray="3 5"/></g>
-    <ellipse cx="192" cy="180" rx="128" ry="12" fill="#053629" opacity=".32"/>
-    <path fill="#064d40" d="m45 144 51-40 93 12 95-10 53 43-3 9-137 29-15-1-136-32z"/>
-    <path fill="#9cdda2" d="m46 144 47-41 96 13 96-10 52 42-139 31-18-1z"/>
-    <path fill="#7eb5a0" d="m60 141 24-30 106 29 106-28 25 35-130 29-131-27z"/>
-    <path fill="#d8e9ce" d="m58 138 30-40 102 23 104-17 29 40-132 29-133-28z"/>
-    <path fill="#99c2ae" d="m59 139 26-35 105 21 108-15 24 35c-58-1-101 8-131 28-40-22-83-28-132-34"/>
-    <path fill="url(#pagesL)" d="m62 134 32-44c39 0 77 13 96 33l1 49c-33-23-78-36-129-38"/>
-    <path fill="url(#pagesR)" d="m191 172-1-49c26-24 58-31 99-26l29 43c-55-6-93 8-127 32"/>
-    <path d="M191 171c16-27 44-46 87-51l-11-30c-33 0-60 12-77 33" fill="#effdd8" opacity=".48"/>
-    <g stroke="#68a887" stroke-width="2" stroke-linecap="round" opacity=".43"><path d="M99 107q31 2 64 19m-69-11q36 2 64 18m-68-10q30 2 52 11m72-6q29-15 63-16m-59 23q33-14 65-15m-41 14q25-7 46-6"/></g>
-    <path fill="#f2b448" d="M246 147q8-3 17-4l9 24-9-2-5 7z"/>
-    <path d="M191 141q-10-42 8-73m-10 45q-6-22-25-32" stroke="#368b59" stroke-width="5" stroke-linecap="round"/>
-    <path fill="url(#leafLo)" d="M185 96c-43 6-62-12-65-43 40-2 65 13 65 43"/>
-    <path fill="url(#leafHi)" d="M120 53c32 6 51 22 65 43-43 6-62-12-65-43"/>
-    <path fill="url(#leafHi)" d="M192 86c-4-36 23-58 72-61-4 48-34 67-72 61"/>
-    <path fill="url(#leafLo)" d="M192 86q30-41 72-61c-4 48-34 67-72 61"/>
-    <path fill="#ffdb82" d="m98 27 3 11 10 3-10 3-3 11-3-11-10-3 10-3zM289 62l2 8 8 2-8 2-2 8-2-8-8-2 8-2z"/>
-    <circle cx="68" cy="86" r="3" fill="#ebffc2"/><circle cx="322" cy="92" r="3.5" fill="#d5ee85"/>
-  </svg>`;
 }
 function sequence(d){
   const subs=S.state.subs, submitted=new Set(subs.map(x=>x.no)).size;
@@ -168,7 +137,7 @@ function sequence(d){
   return `<section class="journey">
     <div id="mentorHero">${briefing}</div>
     <div class="defaultNext" ${briefing?'hidden':''}>
-    <div class="nextAction">${bookArt()}<div class="focusText"><div class="field-label"><i></i>下一步　/　${steps[stage][0]}</div>
+    <div class="nextAction"><div class="focusText">
       <h2>${esc(title)}</h2><p>${esc(note)}</p><div class="row"><button class="btn" onclick="${action}">${label} ${icon('arrow')}</button>
       ${other?`<button class="glass" onclick="${link}">${other}</button>`:''}</div></div></div>
     </div>
@@ -178,18 +147,18 @@ function sequence(d){
 }
 function topicList(d,all){
   const points=all?d.points:d.points.slice(0,4);
-  return `<section class="card topicList"><div class="panelTitle">${icon('bars')}<h3>${all?'选择备课考点':'本次易错考点'}</h3><div class="spacer"></div>
+  return `<section class="card topicList"><div class="panelTitle">${icon('bars')}<h3>${all?'选择备课考点':'易错考点'}</h3><div class="spacer"></div>
     ${S.tid?`<button class="quietLink" onclick="openPrint()">${icon('export')}讲评提纲</button>`:''}</div>
     ${points.length?`<div class="topicLabels"><span>考点 / 错因</span><span>错误率</span><span>出错人数</span><span></span></div>
       ${points.map((p,i)=>`<div class="topicItem"><span><b>${esc(p.point)}</b><small>${p.wrong?esc(p.cause):'全部答对'}</small></span>
         <span class="pointRate">${rate(p.rate)}<i><em style="width:${p.rate}%"></em></i></span><span>${p.affected} 人</span>
         <button class="btn sm line" aria-label="为${esc(p.point)}备课" onclick="compose(${i})">备课</button></div>`).join('')}
       ${!all&&points.length<d.points.length?`<button class="quietLink" onclick="goDesk('lessons')">全部 ${d.points.length} 个考点 ${icon('arrow')}</button>`:''}`:
-    '<p class="deskBlank">有定稿结果后，可以从这里选择考点、核对例题和生成 PPT。</p>'}</section>`;
+    '<p class="deskBlank">暂无定稿结果</p>'}</section>`;
 }
 function courseList(d,all){
   const list=all?d.lessons:d.lessons.slice(0,3);
-  return `<section class="card courseList"><div class="panelTitle">${icon('screen')}<h3>本次讲评课</h3>
+  return `<section class="card courseList"><div class="panelTitle">${icon('screen')}<h3>讲评课</h3>
     <div class="spacer"></div>${all?`<button class="quietLink" onclick="goDesk('recall')">全部授课进度 ${icon('arrow')}</button>`:`<button class="quietLink" onclick="goDesk('lessons')">备课与授课 ${icon('arrow')}</button>`}</div>
     ${list.map(l=>{
       const status=!l.taught?'已备课':l.due?'复测到期':l.eligible?'待回练':l.done<l.n?'已开课':l.completed===l.n?'三轮完成':'复测中';
@@ -202,14 +171,23 @@ function courseList(d,all){
           <button class="quietLink" onclick="openLesson(${l.id})">${l.taught?'授课投屏':'查看并开课'}</button>
           ${l.taught?`<button class="quietLink" onclick="openLesson(${l.id},false,'paper')">登记结果</button>
           <button class="quietLink" onclick="openLesson(${l.id},false,'follow')">复测跟进</button>`:''}</div>`:''}</div>`;
-    }).join('')||`<div class="deskBlank">${d.points.length?'选一个考点开始备课。保存后，可在这里下载 PPT、开课和登记练习。':'讲评课会在备课保存后显示。'}
+    }).join('')||`<div class="deskBlank">${d.points.length?'暂无讲评课':'暂无讲评课'}
     ${d.points.length?`<button class="quietLink" onclick="compose(0)">${icon('plus')}备第一节课</button>`:''}</div>`}
-    ${!all?`<button class="recallEntry" onclick="goDesk('recall')"><i>${icon('seed')}</i><span><b>抗遗忘追踪</b><small>跨作业查看复测与课前回练</small></span>${icon('right')}</button>`:''}
+    ${!all?`<button class="recallEntry" onclick="goDesk('recall')"><i>${icon('seed')}</i><span><b>复测追踪</b></span>${icon('right')}</button>`:''}
     ${d.example&&S.state.task?.paper?`<button class="quietLink sampleLink" onclick="openLesson(${d.example.id},true)">${icon('bars')}三轮模拟结果 · ${esc(d.example.point)}</button>`:''}
     </section>`;
 }
 function lessonPanel(){
   if(S.tab==='recall')return recallHome();
+  if(!S.tid&&['studio','lessons'].includes(S.tab)){
+    const first=S.state.view.admin&&!S.state.students.length;
+    return `<section class="newRoom">
+      ${icon(first?'group':'book')}
+      <h2>${first?'班级还没有学生':'暂无作业'}</h2>
+      <div class="row">${first?`<button class="btn red" onclick="openAccountModal()">${icon('plus')}添加学生</button>`:''}
+      <button class="btn ${first?'':'red'}" onclick="openTaskModal()">${icon('book')}新建作业</button></div>
+    </section>`;
+  }
   if(!S.desk){
     if(!S.deskError)setTimeout(loadDesk,0);
     return `<div class="card empty">${S.deskError?'读取失败 <button class="btn" onclick="loadDesk()">重试</button>':'正在整理教学记录…'}</div>`;
@@ -218,7 +196,7 @@ function lessonPanel(){
   if(S.tab==='week')return weekView(d.week);
   if(S.tab==='quality')return qualityView(d.quality);
   const all=S.tab==='lessons';
-  return `${all?'<button class="btn red mentorPrep" onclick="mentor.open()">小萌芽 · 按全班学情备课</button>':sequence(d)}
+  return `${all?'<button class="btn red mentorPrep" onclick="mentor.open()">按全班学情备课</button>':sequence(d)}
     <div class="deskGrid">${topicList(d,all)}${courseList(d,all)}</div>
     ${d.points.length?`<details class="card heatFold" ontoggle="if(this.open&&!this.querySelector('.heat'))this.insertAdjacentHTML('beforeend',heatView(S.desk))">
       <summary>${icon('grid')}知识点热力图 <small>${d.people.length} 人 · ${d.points.length} 个考点</small>${icon('down')}</summary></details>`:''}`;
@@ -246,7 +224,7 @@ function heatView(d){
     <div class="legend"><span>全对</span><span>部分答对</span><span>全错</span><span>无记录</span></div></div>
     <p class="muted">每人最近一次有效提交，待核定及复核中暂不统计 · 格内为答对数 / 总题数。点考点备课，点格子查看原卷。</p>
     ${d.points.length?`<div class="heatScroll" tabindex="0"><table><thead><tr><th>学生</th>
-      ${d.points.map((p,i)=>`<th><button onclick="compose(${i})">${esc(p.point)} <small>${p.affected} 人错 ↗</small></button></th>`).join('')}</tr></thead>
+      ${d.points.map((p,i)=>`<th><button onclick="compose(${i})">${esc(p.point)} <small>${p.affected} 人错 ${icon("right")}</small></button></th>`).join('')}</tr></thead>
       <tbody>${d.people.map(s=>`<tr><th>${esc(s.name)}<small>${esc(s.no)}</small></th>
         ${d.points.map(p=>{
           const c=s.cells[p.point];
@@ -364,7 +342,7 @@ function paintBatch(){
     <div><b>${esc(r.file.name)}</b><small id="bs${i}">${esc(r.status)}</small>
     <select aria-label="选择学生" ${r.sid?'disabled':''} onchange="batch[${i}].uid=+this.value;$('confirmBatch').checked=false"><option value="0">选择学生</option>
     ${S.state.students.map(s=>`<option value="${s.uid}" ${r.uid===s.uid?'selected':''}>${esc(s.username)} · ${esc(s.name)}</option>`).join('')}</select></div>
-    ${r.sid?'✓':`<button class="btn sm" onclick="URL.revokeObjectURL(batch[${i}].url);batch.splice(${i},1);paintBatch()">移除</button>`}</div>`).join('');
+    ${r.sid?icon('check'):`<button class="btn sm" onclick="URL.revokeObjectURL(batch[${i}].url);batch.splice(${i},1);paintBatch()">移除</button>`}</div>`).join('');
   $('sendBatch').textContent='开始批改 · '+batch.filter(r=>!r.sid).length+' 张';
 }
 async function preparePhoto(source,top=0){
@@ -552,7 +530,7 @@ async function openLesson(id,showChart=false,page='course'){
         ${answers?lessonSearch():''}
         ${l.people.map(s=>s.history.map(h=>`<div class="lessonRow"><span>${esc(s.name)} · ${esc(s.no)}<small>${stages[h.step]||(cardFor(l,s,h).parent?'延时验证':'课前回练')} · ${h.via} ${signalNames[h.confidence]||''} ${h.reviewed?'· 已改判':''}</small></span>
           <span>${h.via==='纸笔'?'请核对纸质原卷':esc(h.response)}<small>参考　${esc(cardFor(l,s,h).a)}</small></span>
-          <button class="btn sm" onclick="reviewPractice(${h.id},${!h.correct})">${h.correct?'对 → 改错':'错 → 改对'}</button></div>`).join('')).join('')||'<p>尚未收到作答</p>'}
+          <button class="btn sm" onclick="reviewPractice(${h.id},${!h.correct})">${h.correct?'判为错':'判为对'}</button></div>`).join('')).join('')||'<p>尚未收到作答</p>'}
       </section>
       <section data-pane="paper">
       <form id="paperForm" onchange="paperCount()"><div class="row paperBar"><h3>待录 ${due.length} 人</h3><div class="spacer"></div>
@@ -662,7 +640,7 @@ async function chooseRoom(room,subject=S.state.view.subject){
   }catch(e){toast(e.message);render()}finally{S.switching=false}
 }
 function manageTeachers(){
-  panel('学科教师',`<p class="advice">学科教师可在两个班之间切换，查看和管理任教学科的作业、讲评和周报。学生名册由管理教师维护。</p>
+  panel('学科教师',`<p class="advice">学科教师仅能管理任教学科。</p>
     ${S.state.view.teachers.map(t=>`<div class="lessonRow staffRow"><b>${esc(t.name)}</b><span>${esc(t.username)}</span><span class="tag green">${esc(t.teaches)}</span></div>`).join('')}
     <details><summary>添加学科教师</summary>
     <form id="newStaff">${[['name','姓名'],['username','登录账号'],['subject','任教学科 · 与作业学科一致'],['password','初始密码 · 至少 10 位']].map(([k,label])=>`<label class="f"><span>${label}</span><input name="${k}" autocomplete="off" type="${k==='password'?'password':'text'}" required></label>`).join('')}

@@ -176,7 +176,7 @@ const drafts=(()=>{
   function banner(){
     const rooms=[...(S.state.draftRooms||[])], rows=list(rooms);
     const links=rows.map(r=>`<button class="draftLink" onclick="drafts.resume(${Number(r.sid)},'${r.kind==='ink'?'ink':'summary'}')">
-      <span>${esc(r.name)}　${esc(r.title)}</span><b>${r.kind==='ink'?'卷面批注':'评语'} ›</b></button>`);
+      <span>${esc(r.name)}　${esc(r.title)}</span><b>${r.kind==='ink'?'卷面批注':'评语'} ${icon('right')}</b></button>`);
     const other=rooms.map(r=>`<button class="btn sm" onclick="chooseRoom(${r.id},'')">${esc(r.name)} · ${r.n?r.n+' 份草稿':'本机待同步'}</button>`);
     if(!links.length&&!other.length)return '';
     return `<section class="draftBox"><div class="row"><strong>继续批改</strong><span class="muted">仅自己可见，发布后学生可见</span></div>

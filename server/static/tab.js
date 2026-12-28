@@ -52,9 +52,9 @@ const tabSession=(()=>{
     if(r.status===401){lock();throw new Error('请重新登录')}
     return r;
   }
-  async function login(role,username,password){
-    const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({role,username,password,client:'tab'})});
+  async function authenticate(url,data){
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...data,client:'tab'})});
     const j=await r.json();
     if(!r.ok||!j.ok||!j.tab)throw new Error(j.error||'登录失败');
     key=j.tab;
@@ -77,5 +77,7 @@ const tabSession=(()=>{
     try{sessionStorage.setItem(handoff,JSON.stringify({key,task}))}catch{}
     try{window.open('/agent','_blank')}finally{take(handoff)}
   }
-  return {request,login,logout,tutor,get active(){return !!key},view,remember(fn){readView=fn}};
+  const login=(role,username,password)=>authenticate('/api/login',{role,username,password});
+  const register=data=>authenticate('/api/register',data);
+  return {request,login,register,logout,tutor,get active(){return !!key},view,remember(fn){readView=fn}};
 })();

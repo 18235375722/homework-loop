@@ -16,15 +16,15 @@ function recallHome(){
   }
   const en=rows.filter(l=>l.taught).length;
   return `<section class="recallCover">
-    <div><div class="field-label"><i></i>抗遗忘追踪　${d.today}</div>
-    <h2>${focus?'下一课的前 3 分钟':due?'今天先收哪些练习？':next?'下一节待讲的课':'授课与掌握进度'}</h2>
-    <p>${next?esc(next.subject)+' · '+esc(next.point)+'　':''}${focus?focus.eligible+' 人完成三轮后仍需回练。换个情境再问一次，检验能否独立答对。':due?due.due+' 人到期未交。缺交单独记录，不计作答错。':next?'计划 '+esc(next.planned)+' 授课。开课后学生才能看到练习。':'从讲评台选择一个考点，先备课，再开课。'}</p>
-    <button class="btn" onclick="${next?(focus?'warmupEditor('+focus.id+')':'openLesson('+next.id+')'):"setTab('studio')"}">${focus?'安排课前回练':due?'登记与核对':next?'查看备课':'去备课'} ${icon('arrow')}</button></div>
-    <div class="recallCount"><strong>${en}<small> / ${rows.length}</small></strong>已开课 · 讲评课</div></section>
+    <div>
+    <h2>${focus?'课前回练':due?'到期练习':next?'下一节待讲的课':'授课与掌握进度'}</h2>
+    <p>${next?esc(next.subject)+' · '+esc(next.point)+'　':''}${focus?focus.eligible+' 人完成三轮后仍需回练。':due?due.due+' 人到期未交。缺交单独记录，不计作答错。':next?'计划 '+esc(next.planned)+' 授课。开课后学生才能看到练习。':'还没有讲评课。'}</p>
+    <button class="btn red" onclick="${next?(focus?'warmupEditor('+focus.id+')':'openLesson('+next.id+')'):"setTab('studio')"}">${focus?'安排课前回练':due?'登记与核对':next?'查看备课':'去备课'} ${icon('arrow')}</button></div>
+    <div class="recallCount"><strong>${en}<small> / ${rows.length}</small></strong>已开课</div></section>
     ${kpis([['到期未交',total('due'),'人次'],['由对转错',total('relapse'),'人次'],['待安排回练',total('eligible'),'人次'],['三轮已交',total('done'),'人次']])}
     <section class="card"><div class="row"><h3>教学进度</h3><div class="spacer"></div>
     <button class="btn sm" onclick="readRecalls()">刷新</button></div>
-    <p class="muted">统计当前班级和所选学科的全部讲评课。每人每课算 1 人次，各项可能重叠。由对转错指最近两轮先对后错，仅提示回看。</p>
+    <p class="muted">每名学生每节课计 1 人次，状态可重叠。</p>
     <div class="recallFilters"><select aria-label="学习轨迹" id="pupilFilter" onchange="drawLedger()"><option value="">全班 · 授课进度</option>
       ${Array.from(byStudent.values()).map(p=>`<option value="${p.uid}">${esc(p.name)} · ${esc(p.no)}</option>`).join('')}</select>
     <select id="lessonFilter" aria-label="筛选跟进状态" onchange="drawLedger()"><option value="">全部状态</option><option value="plan">已备课</option><option value="due">到期未交</option><option value="relapse">由对转错</option><option value="eligible">待安排回练</option></select></div>
@@ -44,7 +44,7 @@ function drawLedger(){
   $('ledger').innerHTML=ledger(S.recalls.lessons,S.recalls.today,Number($('pupilFilter').value),$('lessonFilter').value);
 }
 function trail(hist){
-  return hist.map((h,i)=>`<span class="trace ${h.correct?'hit':'miss'}" title="${esc(h.at)} ${signalNames[h.confidence]||''}">${h.delayed?'验证':i>2?'回练':i===0?'当堂':'复'+i} ${h.correct?'✓':'×'}</span>`).join('');
+  return hist.map((h,i)=>`<span class="trace ${h.correct?'hit':'miss'}" title="${esc(h.at)} ${signalNames[h.confidence]||''}">${h.delayed?'验证':i>2?'回练':i===0?'当堂':'复'+i} ${h.correct?icon('check'):icon('cross')}</span>`).join('');
 }
 function ledger(rows,today,uid=0,filter=''){
   return rows.map(l=>{
@@ -60,7 +60,7 @@ function ledger(rows,today,uid=0,filter=''){
       <b>${esc(l.point)}</b><small>${esc(l.title)}</small></span>
       <span>${p?`原答对 ${p.original}/${p.total}<div>${trail(p.history)}</div>`:`<small>当堂 ${l.started}/${n}　 三轮完成 ${l.done}/${n}</small>
         <progress value="${l.done}" max="${n||1}"></progress><small>由对转错 ${l.relapse} 人　待回练 ${l.eligible} 人</small>`}</span>
-      <span><b>${p&&l.taught?esc(p.signal):phase} ›</b><small>${due?(p?'到期未交':l.due+' 人到期未交'):when?'下次 '+when:''}</small></span></button>`;
+      <span><b>${p&&l.taught?esc(p.signal):phase} ${icon('right')}</b><small>${due?(p?'到期未交':l.due+' 人到期未交'):when?'下次 '+when:''}</small></span></button>`;
   }).join('')||'<div class="empty">当前筛选下还没有讲评记录</div>';
 }
 function lessonUrl(id,extra=''){return '/api/lesson/'+id+extra}

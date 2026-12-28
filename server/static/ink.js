@@ -6,27 +6,22 @@ async function openInk(sid){
   dialog.id='inkDialog';
   dialog.dataset.sid=sid;
   dialog.setAttribute('aria-label',teacher?'卷面批注':'老师批注');
-  const tools=[
-    ['pen','手写','M4 20l4-1L21 6l-3-3L5 16z M15 6l3 3'],
-    ['tick','打勾','M3 12l6 6L21 5'],['cross','打叉','M5 5l14 14M19 5L5 19'],
-    ['erase','橡皮','M5 18l-3-3L14 3l7 7-10 10H7z M8 9l7 7M9 20h12'],
-    ['move','移动','M12 2v20M2 12h20M8 6l4-4 4 4M18 8l4 4-4 4M16 18l-4 4-4-4M6 16l-4-4 4-4']
-  ];
+  const tools=[['pen','手写'],['tick','打勾'],['cross','打叉'],['erase','橡皮'],['move','移动']];
   const colors={red:'#d92338',green:'#018457',blue:'#205ed1'};
   dialog.innerHTML=`<div class="inkHead">
-    <button id="inkBack" type="button">‹ 返回</button>
+    <button id="inkBack" type="button">${icon('left')} 返回</button>
     <strong>${teacher?'卷面批注':'老师批注'}</strong>
     <span id="inkState" role="status">正在读卷…</span>
     ${teacher?'<button class="btn red" id="inkSave" disabled>发布批注</button>':''}
     </div>
     ${teacher?`<div id="inkTools" hidden>
-      <div class="inkGroup">${tools.map(([key,label,path])=>`<button data-tool="${key}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>${label}</button>`).join('')}</div>
+      <div class="inkGroup">${tools.map(([key,label])=>`<button data-tool="${key}">${icon(key)}${label}</button>`).join('')}</div>
       <div class="inkGroup">${Object.keys(colors).map((c,i)=>`<button aria-label="${['红笔','绿笔','蓝笔'][i]}" data-color="${c}" style="--pen:${colors[c]}"></button>`).join('')}
       <select aria-label="笔画粗细" id="inkWidth"><option value="3">细笔</option><option selected value="6">中笔</option><option value="10">粗笔</option></select></div>
       <div class="inkGroup"><button id="inkUndo">撤销</button><button id="inkRedo">重做</button><button id="inkClear">清空</button><button id="inkDiscard" hidden>放弃草稿</button></div>
     </div>`:''}
     <div class="inkViewport"><div class="inkPaper" hidden></div></div>
-    <div class="inkFoot"><span id="inkHint"></span><button id="inkMinus" aria-label="缩小">−</button><button id="inkFit" title="适合宽度">100%</button><button id="inkPlus" aria-label="放大">＋</button></div>`;
+    <div class="inkFoot"><span id="inkHint"></span><button id="inkMinus" aria-label="缩小">${icon('minus')}</button><button id="inkFit" title="适合宽度">100%</button><button id="inkPlus" aria-label="放大">${icon('plus')}</button></div>`;
   document.body.append(dialog);
   dialog.showModal();
   const view=dialog.querySelector('.inkViewport'), paper=dialog.querySelector('.inkPaper');

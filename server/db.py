@@ -208,6 +208,10 @@ def init():
     c.executescript("""
     CREATE TABLE IF NOT EXISTS classrooms(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
     INSERT OR IGNORE INTO classrooms VALUES(1,'原班级');
+    CREATE TABLE IF NOT EXISTS independent_rooms(
+        room INTEGER PRIMARY KEY, owner INTEGER NOT NULL UNIQUE, created INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS signup_time ON independent_rooms(created);
     CREATE INDEX IF NOT EXISTS by_class_task ON tasks(class_id,subject);
     CREATE INDEX IF NOT EXISTS by_class_user ON users(class_id,role);
     """)
@@ -286,7 +290,13 @@ def user_by_session(token: str):
         return None
     c = conn(scoped=False)
     row = c.execute(
-        "SELECT u.*,s.selected_class,s.selected_subject FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=?", (token,)
+        """SELECT u.*,s.selected_class,s.selected_subject,a.owner AS private_owner
+           FROM sessions s JOIN users u ON u.id=s.uid
+           JOIN classrooms b ON b.id=s.selected_class
+           LEFT JOIN independent_rooms a ON a.room=u.class_id
+           LEFT JOIN independent_rooms selected ON selected.room=s.selected_class
+           WHERE s.token=? AND (u.class_id=s.selected_class OR
+             (u.role='teacher' AND a.room IS NULL AND selected.room IS NULL))""", (token,)
     ).fetchone()
     c.close()
     return dict(row) if row else None
@@ -319,6 +329,30 @@ def login(username: str, pwd: str, role: str):
         return dict(row)
     c.close()
     return None
+
+
+def register_head(username, name, password, classroom):
+    """同名班级也独立建班。账号冲突时不保留空班或半成品会话。"""
+    digest = hash_pwd(password)
+    with closing(conn(False)) as c, c:
+        c.execute("BEGIN IMMEDIATE")
+        if c.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+            return None
+        if c.execute("""SELECT count(*) FROM independent_rooms
+                      WHERE created > strftime('%s','now')-3600""").fetchone()[0] >= 30:
+            raise OverflowError
+        room = c.execute("INSERT INTO classrooms(name) VALUES(?)", (classroom,)).lastrowid
+        uid = c.execute("""INSERT INTO users(role,username,name,pwd,created,class_id)
+                         VALUES('teacher',?,?,?,?,?)""", (username,name,digest,now(),room)).lastrowid
+        c.execute("INSERT INTO independent_rooms VALUES(?,?,strftime('%s','now'))", (room,uid))
+        return dict(id=uid, role="teacher", name=name)
+
+
+def teacher_rooms(c, account):
+    if account["private_owner"] is not None:
+        return c.execute("SELECT * FROM classrooms WHERE id=?", (account["class_id"],)).fetchall()
+    return c.execute("""SELECT * FROM classrooms WHERE id NOT IN
+                      (SELECT room FROM independent_rooms) ORDER BY id""").fetchall()
 
 
 def all_tasks():

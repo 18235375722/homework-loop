@@ -1,20 +1,7 @@
 // 教师端只渲染当前登录、班级、学科和作业对应的简报。
 const mentor=(()=>{
   let timer,observer;
-  const face=()=>`<svg viewBox="0 0 72 72" class="budFace" aria-hidden="true">
-    <path fill="#064e3d" opacity=".12" d="M11 60Q36 49 61 60Q36 74 11 60"/>
-    <path d="M35 30Q36 19 45 11" fill="none" stroke="#117e52" stroke-width="4" stroke-linecap="round"/>
-    <path d="M36 23Q32 4 13 8Q14 26 36 23" fill="#5bc96f"/>
-    <path d="M37 20Q38 3 59 3Q58 23 37 20" fill="#1da769"/>
-    <path d="M37 21L50 11M34 22L21 13" stroke="#ddf8a2" stroke-width="2.4" stroke-linecap="round"/>
-    <path d="M10 44Q10 24 36 22Q62 24 62 44Q63 62 36 63Q9 62 10 44" fill="#b5ebcd" stroke="#047655" stroke-width="2.2"/>
-    <ellipse cx="36" cy="41" rx="24.5" ry="18.3" fill="#fffff4"/>
-    <path d="M14 40Q35 27 58 38Q52 20 30 24Q19 26 14 40" fill="#e3f9cc"/>
-    <g fill="#145342"><ellipse cx="26" cy="42" rx="3" ry="4.4"/><ellipse cx="46" cy="42" rx="3" ry="4.4"/></g>
-    <g fill="#fff"><circle cx="25" cy="40" r="1.2"/><circle cx="45" cy="40" r="1.2"/></g>
-    <g fill="#ffbc9c"><ellipse cx="19" cy="48" rx="4" ry="2"/><ellipse cx="53" cy="48" rx="4" ry="2"/></g>
-    <path d="M32 48Q36 53 40 48" stroke="#145342" stroke-width="2.5" fill="none" stroke-linecap="round"/>
-    <path fill="#ffb544" d="M59 22l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg>`;
+  const face=()=>'<span class="budFace">'+icon('chat')+'</span>';
   const current=()=>S.brief?.tid===S.tid?S.brief:null;
   const path=()=>'/api/mentor/'+S.tid;
   const inPanel=()=>$('modal')?.dataset.kind==='mentor';
@@ -109,12 +96,12 @@ const mentor=(()=>{
     const r=current();
     if(!r||!r.total||!r.final&&!r.waiting&&!r.auto)return '';
     const title=ready(r)?r.deck.taught?'跟进「'+r.points[0].point+'」的掌握情况':'「'+r.points[0].point+'」整课已备好':r.headline;
-    return `<section class="nextAction budHero">${bookArt()}<div class="focusText">
-      <button class="budBy" onclick="mentor.open()">${face()}小萌芽 · 教学简报 <span>${r.final}/${r.total} 人定稿</span></button>
+    return `<section class="nextAction budHero"><div class="focusText">
+      <button class="budBy" onclick="mentor.open()">${icon('chat')}教学简报</button>
       <h2>${esc(title)}</h2><p>${esc(r.why)}</p>
-      <div class="row">${cta(r)}<button class="glass" onclick="mentor.open()">查看全班分析</button></div>
+      <div class="row">${cta(r)}<button class="glass" onclick="mentor.open()">全班分析</button></div>
       </div></section>
-      ${r.due||r.priority?`<button class="budAlert" onclick="mentor.open('follow')"><i></i>${r.duePeople} 人有到期练习 · ${r.priority} 人建议关注 <b>查看跟进 ${icon('arrow')}</b></button>`:''}`;
+      ${r.due||r.priority?`<button class="budAlert" onclick="mentor.open('follow')">${icon("clock")}${[r.duePeople?r.duePeople+" 人复测到期":"",r.priority?r.priority+" 人需关注":""].filter(Boolean).join(" · ")} <b>复测跟进 ${icon('arrow')}</b></button>`:''}`;
   }
   function open(page='brief'){
     if(!S.tid){toast('创建作业后就可以查看班级简报');openTutor();return}
@@ -143,18 +130,18 @@ const mentor=(()=>{
   function brief(r){
     const rows=r.points.filter(p=>p.wrong).slice(0,5);
     const trend=rows[0]?.trend;
-    const how=ready(r)?'课件已保存至「备课与授课」。'+(r.deck.taught?'已开课，可登记纸笔结果。':'确认开课后才给学生发题。'):
-      working(r)?'正在整理例题、讲解和五道练习。可以关闭窗口，完成后我会通知你。':
+    const how=ready(r)?'课件已保存至「备课与授课」。'+(r.deck.taught?'可登记纸笔结果。':'确认开课后才给学生发题。'):
+      working(r)?'正在生成课件，可关闭窗口。':
       r.deck.state==='failed'||r.auto==='failed'?'暂时未能生成完整题组。可以重试，已有的讲评课不受影响。':
-      '自动选出最多三个共性难点，主考点配三道分层练习和两次复测。复测题不会放入课件。';
+      '复测题仅教师可见。';
     return `<div class="budIntro">${face()}<div><h3>${esc(r.headline)}</h3><p>${esc(r.why)}</p></div></div>
       ${metrics([['定稿 / 全班',r.final+' / '+r.total],['平均分',r.average??'—'],['待处理',r.waiting],['未提交',r.missing]])}
       <div class="budPrepare"><div class="row">${cta(r)}
       ${ready(r)?`<a class="btn" href="/api/lesson/${r.deck.id}/slides.pptx" download>下载 PPT</a>`:''}
       ${r.waiting&&valid(r)?'<button class="quietLink" onclick="closeModal();goDesk(\'todo\')">查看待处理</button>':''}</div>
       <p>${how}</p>
-      ${!ready(r)&&!working(r)&&(r.final<r.total||r.auto==='armed')?`<label><input type="checkbox" onchange="mentor.auto(this)" ${r.auto==='armed'?'checked':''}> 本次作业收齐并定稿后自动备课一次</label>`:''}</div>
-      ${rows.length?`<div class="budTitle"><h3>哪些知识点需要回讲？</h3><span>出错人数 / 作答人数</span></div>
+      ${!ready(r)&&!working(r)&&(r.final<r.total||r.auto==='armed')?`<label><input type="checkbox" onchange="mentor.auto(this)" ${r.auto==='armed'?'checked':''}> 收齐并定稿后自动备课一次</label>`:''}</div>
+      ${rows.length?`<div class="budTitle"><h3>需回讲的考点</h3><span>出错人数 / 作答人数</span></div>
       ${chart(rows.map(p=>({name:p.point,n:p.affected,total:p.asked})))}
       ${trend?`<div class="budTrend"><b>${esc(rows[0].point)} · 同一批 ${trend.n} 人</b>
         <p>上次有 ${trend.before} 人出错，本次有 ${trend.now} 人出错。其中 ${trend.improved} 人从出错变为全对，${trend.slipped} 人从全对变为出错。</p>
@@ -181,7 +168,7 @@ const mentor=(()=>{
       <span>${p.score!=null?p.score+' 分':p.sid?'待处理':'未提交'}</span>${p.priority?'<em>需关注</em>':p.due?'<em>待复测</em>':''}</summary>
       <p>${p.again.length?'反复出错　'+esc(p.again.join('、'))+'。':''}${p.focus?'本次「'+esc(r.points[0].point)+'」答对 '+(p.focus.total-p.focus.wrong)+'/'+p.focus.total+' 题。':''}</p>
       <p><b>建议</b>　${esc(p.action)}</p>
-      ${p.signals.map(s=>`<div class="budTrace"><b>${esc(s.point)}</b> <span>${s.path.map(n=>n?'✓':'×').join(' › ')||'尚无作答'}</span>　${s.stable?'最近两次稳定答对':esc(s.signal)}
+      ${p.signals.map(s=>`<div class="budTrace"><b>${esc(s.point)}</b> <span>${s.path.map(n=>n?icon('check'):icon('cross')).join(icon('right'))||'尚无作答'}</span>　${s.stable?'最近两次稳定答对':esc(s.signal)}
       ${s.due?' · '+s.due+(s.ready?' 已到期':' 复测'):s.eligible?' · 建议回练':''}</div>`).join('')||'<p>暂时没有同科复测记录。</p>'}
       <div class="row">${p.sid?`<button class="btn sm" onclick="openSub(${p.sid})">看本次作业</button>`:''}<button class="btn sm" onclick="openStudent(${p.uid})">查看错题本</button></div></details>`).join('')}
       <div id="budEmpty" hidden>没有匹配的学生</div>`;

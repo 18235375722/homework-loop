@@ -7,6 +7,7 @@
 """
 import html
 import hashlib
+import re
 import secrets
 from contextlib import closing
 from .equivalence import guard
@@ -54,7 +55,7 @@ async def no_store(request: Request, call_next):
     返回键、后退缓存都不会再带出上一个人的界面。"""
     sid = request.cookies.get("sid")
     path = request.url.path
-    if path.startswith(("/api/", "/uploads/")) and path not in ("/api/login", "/api/health"):
+    if path.startswith(("/api/", "/uploads/")) and path not in ("/api/login", "/api/register", "/api/health"):
         supplied = request.headers.get("x-zhiya-tab", "")
         if supplied or (sid and sid.startswith("tab-")):
             if not sid or not secrets.compare_digest(supplied.encode(), tab_key(sid).encode()):
@@ -118,6 +119,21 @@ def tab_script():
     return FileResponse(STATIC / "tab.js", media_type="text/javascript", headers={"Cache-Control":"no-store"})
 
 
+@app.get("/zhiya.svg")
+def brand_mark():
+    return FileResponse(STATIC / "zhiya.svg", media_type="image/svg+xml", headers={"Cache-Control":"no-cache"})
+
+
+@app.get("/ui.css")
+def ui_styles():
+    return FileResponse(STATIC / "ui.css", media_type="text/css", headers={"Cache-Control":"no-store"})
+
+
+@app.get("/ui.js")
+def ui_components():
+    return FileResponse(STATIC / "ui.js", media_type="text/javascript", headers={"Cache-Control":"no-store"})
+
+
 @app.get("/agent")
 def agent_page():
     """助教版入口（和原网站并存，同一个服务、同一套账号）。"""
@@ -164,7 +180,7 @@ def get_models(request: Request):
 
 @app.post("/api/models")
 async def set_model(request: Request):
-    if not manager(request):
+    if not manager(request) or me(request)["private_owner"] is not None:
         return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
     body = await request.json()
     m = body.get("model") or ""
@@ -273,6 +289,10 @@ def login(payload: dict):
     if not u:
         return JSONResponse({"ok": False, "error": "账号或密码不正确"}, status_code=401)
 
+    return signed_in(u, payload)
+
+
+def signed_in(u, payload):
     web = payload.get("client") == "tab"
     token = db.create_session(u["id"], tab_bound=web)
     result = {"ok": True, "role": u["role"], "name": u["name"]}
@@ -282,6 +302,44 @@ def login(payload: dict):
     # 会话级 Cookie：浏览器关掉就失效，不再记 30 天
     r.set_cookie("sid", token, httponly=True, samesite="lax", path="/")
     return r
+
+
+_signup_lock = threading.Lock()
+_signup_recent = []
+
+
+@app.post("/api/register")
+def register_head(request: Request, payload: dict):
+    def error(message, code=400):
+        return JSONResponse({"ok":False,"error":message},status_code=code)
+    if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
+        return error("请从知芽登录页注册",403)
+    fields = ("username","name","classroom","password")
+    if not all(isinstance(payload.get(k),str) for k in fields):
+        return error("请填写所有信息")
+    username,name,classroom,password = (payload[k].strip() for k in fields)
+    if not re.fullmatch(r"[a-zA-Z0-9_]{4,32}",username):
+        return error("账号需为 4 至 32 位字母、数字或下划线")
+    if not (1<=len(name)<=24 and 1<=len(classroom)<=40 and (name+classroom).isprintable()
+            and not re.search(r'[<>]',name+classroom)):
+        return error("请检查姓名和班级名称")
+    if len(password)<10 or len(password)>128 or password!=payload["password"]:
+        return error("密码须为 10 至 128 位，首尾不能包含空格")
+    # 限制并发密集注册。仅短暂记录连接来源，不信任客户端提供的转发头。
+    host = request.client.host if request.client else ""
+    with _signup_lock:
+        now = time.monotonic()
+        _signup_recent[:] = [(t,h) for t,h in _signup_recent if now-t<60]
+        if len(_signup_recent)>=40 or sum(h==host for t,h in _signup_recent)>=12:
+            return error("注册过于频繁，请稍后再试",429)
+        _signup_recent.append((now,host))
+    try:
+        account = db.register_head(username,name,password,classroom)
+    except OverflowError:
+        return error("当前注册人数较多，请稍后再试",429)
+    if not account:
+        return error("该账号已被使用，请更换账号",409)
+    return signed_in(account,payload)
 
 
 @app.post("/api/logout")
@@ -309,8 +367,8 @@ def choose_room(request: Request, payload: dict):
     if teacher["teaches"] and subject and teacher["teaches"] != subject:
         return JSONResponse({"ok":False,"error":"仅可查看任教学科"},status_code=403)
     with closing(db.conn()) as c,c:
-        if type(room) is not int or not c.execute("SELECT 1 FROM classrooms WHERE id=?", (room,)).fetchone():
-            return {"ok":False,"error":"找不到班级"}
+        if type(room) is not int or room not in {r["id"] for r in db.teacher_rooms(c,teacher)}:
+            return JSONResponse({"ok":False,"error":"无权访问该班级"},status_code=403)
         if not isinstance(subject,str) or len(subject)>80:
             return {"ok":False,"error":"请选择学科"}
         c.execute("UPDATE sessions SET selected_class=?,selected_subject=? WHERE token=?",
@@ -324,13 +382,17 @@ def teaching_view(u):
         name = c.execute("SELECT name FROM classrooms WHERE id=?", (room,)).fetchone()[0]
         info = dict(room=room,roomName=name,subject=subject)
         if u["role"] == "teacher":
-            info.update(classes=[dict(r) for r in c.execute("SELECT * FROM classrooms ORDER BY id")],
+            info.update(classes=[dict(r) for r in db.teacher_rooms(c,u)],
                         admin=not u["teaches"])
             if not u["teaches"]:
-                info["teachers"]=[dict(r) for r in c.execute(
-                    "SELECT name,username,teaches FROM users WHERE role='teacher' AND teaches!='' ORDER BY id")]
-                info["subjects"]=[r[0] for r in c.execute(
-                    "SELECT subject FROM tasks WHERE class_id=? AND subject!='' UNION SELECT teaches FROM users WHERE teaches!=''", (room,))]
+                rooms = [r["id"] for r in info["classes"]]
+                marks = ",".join("?" for _ in rooms)
+                info["teachers"]=[dict(r) for r in c.execute(f"""
+                    SELECT name,username,teaches FROM users WHERE role='teacher'
+                    AND teaches!='' AND class_id IN ({marks}) ORDER BY id""", rooms)]
+                info["subjects"]=sorted({r[0] for r in c.execute(
+                    "SELECT subject FROM tasks WHERE class_id=? AND subject!=''", (room,))}
+                    | {t["teaches"] for t in info["teachers"]})
     return info
 
 
@@ -381,7 +443,8 @@ def state(request: Request, task_id: int = 0):
         "subs": [{k: s[k] for k in ("id", "no", "name", "status", "score", "quality", "at",
                                     "note", "photo", "attempt", "verify", "bounds")} for s in subs],
         "students": [{"uid": s["id"], "username": s["username"], "name": s["name"]} for s in db.students()],
-        "models": [{"id": m, "label": MODEL_LABELS.get(m, m)} for m in (config.MODEL_POOL or []) if not u["teaches"]],
+        "models": [{"id": m, "label": MODEL_LABELS.get(m, m)} for m in (config.MODEL_POOL or [])
+                   if not u["teaches"] and u["private_owner"] is None],
         "grade_model": config.MODEL_POOL[0] if config.MODEL_POOL else "",
     }
 

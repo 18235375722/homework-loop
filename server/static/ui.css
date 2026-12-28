@@ -1,0 +1,224 @@
+/* 知芽 · 两个站内入口共用的排版、图标与交互状态 */
+:root{
+  --caption:12px;--text:14px;--heading:16px;--title:24px;
+  --space:8px;--section:24px;
+  --paper:#fff;--side:#f8f9fa;--hover:#f1f3f4;--bg:#fff;
+  --brand:#106e56;--brand-d:#0e5745;--brand-line:#d4e6df;--brand-soft:#edf6f2;
+  --ink:#1d2025;--ink2:#484f57;--ink3:#68707b;--line:#e5e7eb;
+  --shadow:0 1px 2px #14213009;
+}
+body,body.teacherMode{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  background:var(--bg);font-size:var(--text);color:var(--ink);line-height:1.55;
+  --ink:#1d2025;--ink2:#484f57;--ink3:#68707b;--line:#e5e7eb}
+:where(button,input,select,textarea,code,kbd,pre){font-size:inherit}
+:where(h1,h2){font-size:var(--title)}
+:where(h3,h4,h5,h6){font-size:var(--heading)}
+:where(small,sub,sup){font-size:var(--caption)}
+.ico{flex:none;width:16px;height:16px;display:inline-block;vertical-align:middle;
+  pointer-events:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+[data-icon]{display:inline-grid;place-items:center}
+.logo,.teacherBar .logo{letter-spacing:0;font-weight:650;font-size:var(--heading);color:var(--ink)}
+body :is(button,a,select,input,summary):focus-visible{outline:2px solid #228367;outline-offset:2px}
+body:has(.access) .bar{display:none}
+.app:has(.access){height:auto;overflow:visible}
+.access{width:100%;min-height:100vh;min-height:100dvh;display:flex;padding:32px;background:linear-gradient(125deg,#edf6f0,#fafaf6 65%,#f5f6ed)}
+.accessSheet{display:grid;grid-template-columns:1fr 1fr;width:min(100%,960px);min-height:560px;margin:auto;
+  border:1px solid #dfe9e2;border-radius:24px;box-shadow:0 24px 72px #143b2c0c,0 2px 8px #143b2c05;
+  background:white;padding:8px;gap:8px}
+.gardenCover{background:linear-gradient(135deg,#dff1e6,#f4f6df);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between}
+.gardenCover .logo{margin:32px 40px 0;color:#0c4b3a;font-size:var(--title);font-weight:650;gap:8px}
+.gardenCover .zhiyaMark{height:40px;width:40px}
+.gardenCover p{font-size:var(--title);font-family:"Songti SC","STSong",SimSun,serif;font-weight:600;letter-spacing:.04em;line-height:1.6;color:#154c3b;margin:24px 40px 0}
+.gardenCover em{font-style:normal;color:#177854}
+.gardenCover .garden{display:block;width:100%}
+.accessForm{margin:auto;width:min(100%,400px);display:grid;gap:16px;line-height:24px;padding:32px}
+.accessForm header{margin-bottom:8px}
+.accessForm h1{margin:0;font-weight:600;font-size:var(--title);line-height:32px;color:var(--ink)}
+.accessForm button{font:inherit;background:none;border:0;padding:0;cursor:pointer;color:inherit;line-height:24px}
+.roleSwitch{display:grid;grid-template-columns:1fr 1fr;border:1px solid #e6ede9;background:#f2f6f4;padding:0;margin-bottom:8px;border-radius:8px}
+.roleSwitch button{height:40px;color:var(--ink3);position:relative;border-radius:8px}
+.roleSwitch [aria-pressed=true]{color:var(--brand);font-weight:600;background:white;box-shadow:0 1px 4px #1a462219,0 0 0 1px #d9e4dd}
+.accessForm label{display:block;font-weight:500;font-size:var(--text)}
+.accessForm input,.accessForm input:is([type=text],[type=password]){
+  display:block;font:inherit;font-weight:400;width:100%;min-width:0;height:48px;margin:8px 0 0;padding:8px 16px;
+  color:var(--ink);background:white;border:1px solid #d9dce1;border-radius:8px;box-shadow:var(--shadow)}
+.accessForm input::placeholder{color:#848a92}
+.accessForm input:focus,.accessForm input:is([type=text],[type=password]):focus{outline:0;border-color:#38957b;box-shadow:0 0 0 3px #17876114}
+.accessForm #lg-pass{padding-right:48px}
+.secret{position:relative}
+.accessForm .reveal{display:grid;place-items:center;position:absolute;bottom:0;right:0;width:48px;height:48px;color:var(--ink3)}
+.accessForm .reveal:hover{color:var(--ink)}
+.accessForm .enter{margin-top:8px;background:var(--brand);border-radius:8px;border:1px solid #0c654f;height:48px;color:white;
+  box-shadow:inset 0 1px 0 #ffffff21,0 1px 2px #1e2d2712;font-weight:550}
+.accessForm .enter:hover{background:var(--brand-d)}
+.accessForm button:disabled{opacity:.6;cursor:wait}
+.accessForm footer{display:flex;justify-content:center;align-items:center;gap:8px;color:var(--ink3);min-height:40px}
+.accessForm footer button,.accessForm a{color:var(--brand);text-decoration:none;padding:8px 0}
+.accessForm footer button:hover,.accessForm a:hover{text-decoration:underline}
+.accessForm footer a{padding-left:16px;margin-left:8px;border-left:1px solid var(--line);color:var(--ink2)}
+#lg-err{font-size:var(--text);color:#b33232}
+#lg-err:empty{display:none}
+
+/* 工作区 */
+.bar,.teacherBar,.top{background:white;backdrop-filter:none}
+.card,.wq,.stat,.item,.hero,.journey,.budIntro,.budPrepare,.lessonLead,.kpis>div,.rounds>div{box-shadow:none;border-radius:8px;border-color:var(--line)}
+.stat:after,.bar-in .who:not(:empty):before{display:none}
+.btn,.taskButtons .btn,.lessonTabs button,.btn.sm{border-radius:8px;gap:8px;font-weight:500;min-height:40px;box-shadow:none}
+.btn.sm{min-height:32px;padding:0 8px}
+.btn.red,.nextAction .focusText .btn,.nextAction.budHero .btn.red{background:var(--brand);border:1px solid var(--brand-d);color:white;box-shadow:var(--shadow);font-weight:500;min-height:40px}
+.btn.red:hover,.nextAction .focusText .btn:hover,.nextAction.budHero .btn.red:hover{background:var(--brand-d)}
+.btn:not(.red):not(.danger):not(.bad),.nextAction .glass{border:1px solid #dce0e4;color:var(--ink2);background:white;box-shadow:var(--shadow)}
+.btn:not(.red):not(.danger):not(.bad):hover,.nextAction .glass:hover{background:var(--side);border-color:#c2c8cf}
+.mask{backdrop-filter:none;background:#12171e59}
+.modal{border-radius:12px;box-shadow:0 16px 56px #10182022}
+body.teacherMode{--rail:200px;--top:64px;--side-pad:32px}
+.teacherBar .logo{background:var(--side);padding-left:24px;border-right:1px solid var(--line)}
+.scopeBar{gap:16px}
+.scopePick,.scopePick select,.teacherBar .rollShortcut,.profileBtn{color:var(--ink2);font-weight:500}
+.teacherBar .profileBtn,.scopePick+.scopePick{padding-left:16px}
+.profileBtn i{width:32px;height:32px;background:#e9efee;color:#38584e}
+.sideRail{background:var(--side);padding:16px 8px}
+.sideRail hr{margin:16px;border:0;border-top:1px solid var(--line)}
+.sideRail .navItem,.moreLinks .navItem{gap:16px;padding:8px 16px;color:var(--ink2);min-height:40px;font-weight:400}
+.navItem .ico,.panelTitle>.ico,.heatFold summary>.ico:first-child{width:16px;height:16px;color:var(--ink3)}
+.navItem:hover,.phase:hover,.courseCard:hover,.subSwitch button:hover{background:var(--hover)}
+.sideRail .navItem[aria-current]{background:#e6efeb;color:#135d4b;font-weight:600}
+.navItem[aria-current] .ico{color:currentColor}
+.deskContent{max-width:1200px}
+.deskHeading{margin-bottom:24px}
+.taskMeta{gap:8px;font-size:var(--caption);color:var(--ink3);margin-top:8px}
+.taskMeta span+span:before{margin:0 8px 0 0;border-color:#d7d9dd}
+.taskMeta b,.phase b,.deskHeading h1,.topicItem b,.courseOpen b,.panelTitle h3,.heatFold summary,.pointRate{color:var(--ink);letter-spacing:0}
+.demoFlag{background:var(--hover);color:var(--ink3);padding:0 8px;line-height:24px}
+.journey{margin-bottom:24px}
+.nextAction,.budIntro,.lessonLead,.recallEntry,.budPrepare,.budPlan{background:var(--side);color:var(--ink)}
+.nextAction{background:white}
+.nextAction .focusText{padding:24px;max-width:none;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 24px;align-content:center}
+.nextAction .focusText h2,.nextAction .focusText p{grid-column:1;max-width:none;margin:0;letter-spacing:0;text-wrap:wrap}
+.nextAction .focusText h2{font-size:var(--heading);color:var(--ink);line-height:24px}
+.nextAction .focusText p{font-size:var(--text);color:var(--ink3);line-height:24px}
+.nextAction .focusText .row{grid-column:2;grid-row:1/span 3;align-self:center;gap:8px}
+.nextAction .glass{border-radius:8px;cursor:pointer;font:inherit}
+.budBy{color:var(--brand);width:max-content;letter-spacing:0;font-weight:500}
+.budAlert{padding:8px 24px;background:#f7faf9;color:var(--ink2);font-size:var(--text);border:0;border-top:1px solid var(--line);min-height:48px}
+.budAlert b,.quietLink{font-weight:500;color:var(--brand);font-size:var(--text)}
+.budAlert>.ico{color:var(--brand)}
+.journeySteps{border-top:1px solid var(--line);gap:8px;padding:8px}
+.phase,.phase.current{background:white;border-radius:8px}
+.phase i,.phase.passed i,.phase.current i{width:24px;height:24px;font-size:var(--caption)}
+.phase i{background:var(--hover);color:var(--ink3)}
+.phase b{font-size:var(--text);font-weight:500}
+.phase small,.courseOpen small,.topicItem small{color:var(--ink3)}
+.phase.current{background:var(--brand-soft)}
+.phase.current b,.phase.current small{color:var(--brand-d)}
+.phase:not(:last-child):after{display:none}
+.deskGrid{gap:24px;margin:0 0 24px}
+.panelTitle{margin-bottom:16px}.panelTitle h3{font-weight:600}
+.topicLabels,.deskBlank,.subSwitch,.learnerTabs,.lessonTabs,.budTabs,.moreLinks .navItem{background:var(--side);color:var(--ink2)}
+.topicLabels,.topicItem{gap:8px;padding-inline:8px}
+.topicItem,.courseCard{min-height:64px}
+.topicItem+.topicItem,.courseCard+.courseCard{border-color:var(--line)}
+.pointRate em{background:#51a28b}.pointRate i{background:var(--hover);height:4px}
+.recallEntry{border:1px solid var(--line);font-size:var(--text);padding:8px 16px}
+.recallEntry>i{background:none;width:24px;height:24px}
+.recallEntry>i .ico{width:16px;height:16px}
+.budIntro .budFace{display:none}
+.budIntro h3{font-size:var(--heading);color:var(--ink)}
+.budTitle h3,.courseOpen b,.topicItem b{font-weight:550}
+.newRoom{min-height:320px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:16px;border:1px solid var(--line);border-radius:8px;padding:24px}
+.newRoom>.ico{width:32px;height:32px;color:var(--ink3)}
+.newRoom .row{justify-content:center;gap:8px}
+.newRoom h2{font-size:var(--heading);font-weight:500}
+#tutor,#tutor .budFace{color:white;background:var(--brand);box-shadow:none}
+#tutor span.budFace,.teacherMode #tutor:not(.dragged) span.budFace{display:grid;place-items:center;height:24px;width:24px}
+#tutor .budFace svg{width:20px;height:20px}
+.teacherMode #tutor:not(.dragged):not(.grabbing),.teacherMode #tutor:not(.dragged) span{background:none;box-shadow:none;color:var(--brand);font-weight:500;border:0}
+#tutor.unread:after{background:#ca7632;top:8px;right:0}
+#lightbox .lb-close{display:grid;place-items:center}
+#lightbox .lb-close svg{width:24px;height:24px}
+#inkBack{display:flex;align-items:center;gap:8px}
+#projector,#rollBoard{background:#112923}
+#projector:before,#rollBoard:before{display:none}
+#projector section{font-size:var(--heading)}
+#projector section h2,#projector section h1,#rollNames{font-size:var(--title)}
+#projector section small{font-size:var(--caption)}
+@media(min-width:900px) and (min-height:600px){#projector section,#rollNames{zoom:1.5}}
+@media(min-width:1400px) and (min-height:800px){#projector section,#rollNames{zoom:2}}
+/* 小萌芽对话 */
+.side .logo{font-size:var(--heading)}
+.hintline{color:var(--ink3)}.send:disabled{background:var(--ink3)}
+.side-foot a{display:flex;align-items:center;gap:8px}
+.side-foot .who{margin:0}
+.lessonTool{background:var(--side);color:var(--ink2)}
+.lessonTool button{background:var(--brand)}
+@media(max-width:1160px){body.teacherMode{--rail:176px;--side-pad:24px}.deskGrid{gap:16px}.deskGrid>.card{padding:16px}}
+@media(max-width:980px){
+  body.teacherMode{--rail:0px;--top:56px;--dock:calc(72px + env(safe-area-inset-bottom))}
+  .teacherBar .logo{padding-left:16px;background:none;border:0}
+  .mobileDock{box-shadow:none;border-color:var(--line)}
+  .mobileDock .navItem{min-height:64px;color:var(--ink3)}
+  .mobileDock .navItem[aria-current]{color:var(--brand)}
+  .teacherMode #tutor:not(.dragged):not(.grabbing){padding:0}
+}
+@media(max-width:840px){
+  .nextAction .focusText{display:flex;flex-direction:column;padding:16px}
+  .nextAction .focusText .row{align-self:start;margin-top:8px}
+  .budAlert{padding:8px 16px;font-size:var(--caption)}
+  .deskGrid{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:760px){
+  body.teacherMode{--side-pad:16px}
+  .accessForm input,.accessForm input:is([type=text],[type=password]){font-size:var(--heading)}
+  .scopeBar,.teacherMode .scopeBar{gap:8px;padding-inline:8px}
+  .teacherBar .profileBtn{padding:0}
+  .scopePick+.scopePick{padding-left:8px}
+  .scopePick select{padding-right:16px}
+  .teacherBar .logo{padding-left:8px}
+  .deskHeading,.journey,.deskGrid{margin-bottom:16px}
+  .deskHeading h1{font-size:var(--heading);line-height:24px}
+  .journeySteps{gap:0;padding:8px 0}
+  .phase{padding:8px 0}
+  .phase small{font-size:var(--caption);line-height:16px}
+  .budAlert b{font-size:var(--caption)}
+  .topicLabels,.topicItem{padding-inline:0;grid-template-columns:minmax(0,1fr) 56px 48px 48px}
+  .topicLabels{background:white}
+  .topicItem .btn{padding:0}
+  .panelTitle>.ico{display:none}
+  .panelTitle{gap:8px;flex-wrap:wrap}
+  .workspace{padding-top:16px}
+  .modal-h h3{font-size:var(--heading)}
+  .budTabs button{font-size:var(--caption)}
+}
+@media(max-width:480px){.teacherBar .logo{display:none}.taskButtons .btn,.focusText .row button{padding-inline:8px}}
+@media(max-width:360px){body.teacherMode{--side-pad:8px}.taskButtons .btn,.focusText .row button{font-size:var(--caption)}.budAlert>.ico{display:none}.journeySteps small{display:none}}
+.studentTask{margin:24px 0 16px;display:grid;gap:8px}
+.studentTask label{display:flex;align-items:center;gap:8px;width:fit-content;max-width:100%;position:relative}
+.studentTask select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.studentTask label:has(select:focus-visible){outline:2px solid var(--brand)}
+.studentTask .ico{color:var(--ink3)}
+.accountImport summary{color:var(--brand);font-weight:500;cursor:pointer}
+.accountImport label{margin-top:16px}
+.accountReceipt{padding:8px 16px;background:var(--brand-soft);border-radius:8px;user-select:all}
+.recallCover{border:1px solid var(--line);background:#f8faf9;color:var(--ink);padding:24px}
+.recallCover h2,.recallCount strong{font-size:var(--heading);color:var(--ink);margin:0}
+.recallCover p,.recallCount,.recallCount small{color:var(--ink2);font-size:var(--text)}
+.kpis>div,.rounds>div,.advice,.composeInfo,.draftCard,.drop,.budEvidence{background:var(--side);border:1px solid var(--line)}
+.wk-row .bar2 i,.pbar>i{background:#51a28b}
+@media(max-width:760px){
+  .access{padding:16px}
+  .accessSheet{width:min(100%,432px);grid-template-columns:minmax(0,1fr);min-height:0;border-radius:16px}
+  .gardenCover{position:relative;min-height:144px;display:block;border-radius:8px}
+  .gardenCover .logo{margin:16px 16px 0;font-size:var(--heading)}
+  .gardenCover .zhiyaMark{width:32px;height:32px}
+  .gardenCover p{margin:16px;font-size:var(--heading);line-height:24px;letter-spacing:0}
+  .gardenCover .garden{position:absolute;right:0;bottom:0;width:62%;mask-image:linear-gradient(90deg,transparent,#000 24%)}
+  .accessForm{padding:16px}
+  .accessForm header{margin-bottom:0}
+  .accessForm h1{font-size:var(--heading);line-height:24px}
+  .accessSheet:has(#lg-class) .gardenCover{min-height:80px}
+  .accessSheet:has(#lg-class) .logo{margin-top:24px}
+  .accessSheet:has(#lg-class) .garden{width:44%}
+  .accessSheet:has(#lg-class) .gardenCover p{display:none}
+  .recallCover{padding:16px}
+}
+@media(max-width:360px){.access{padding:8px}.accessForm{padding:8px}.gardenCover .garden{width:56%}}
