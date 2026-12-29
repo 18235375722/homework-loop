@@ -374,6 +374,13 @@ progress::-webkit-progress-bar{background:#deede5}progress::-webkit-progress-val
  .verdict button{padding:8px 16px;font-size:var(--text)}.verdict{gap:8px}
  #printwrap .row{gap:8px;padding:8px!important}#pframe,#printwrap .preview-area{height:calc(100dvh - 160px)!important}
 }
+/* 手机端对话覆盖当前页面，保留工作台、作业表单和滚动位置。 */
+body:has(#tutorSheet){overflow:hidden}
+#tutorSheet{position:fixed;inset:0;margin:0;padding:0;border:0;width:100%;height:100%;height:100dvh;
+  max-width:none;max-height:none;overflow:hidden;z-index:520;background:white}
+#tutorSheet iframe{display:block;width:100%;height:100%;border:0}
+#tutorSheet .tutorStatus{position:absolute;inset:0;background:white;display:flex;gap:16px;
+  flex-direction:column;align-items:center;justify-content:center;color:var(--ink2);font-size:var(--text)}
 </style>
 <link rel="stylesheet" href="/studio.css">
 <link rel="stylesheet" href="/ink.css">
@@ -737,6 +744,7 @@ function currentView(){
   return {
     role:S.role,room:S.state.view?.room,discipline:S.state.view?.subject,
     tid:S.tid,tab:S.tab,stab:S.stab,student:S.selStu,last:S.last?.id,mode:S.mode,
+    tutor:tutorSheet?.readView(),
     subject:S.subject,progress:S.progress,scroll:scrollY,mask:$('mask').scrollTop,
     kind,brief:S.briefPage,sub:kind==='sub'?+modal.dataset.sid:0,wb:kind==='wb'?+modal.dataset.uid:0,
     lesson:kind==='lesson'?lesson?.id:0,pane:modal.querySelector('[data-pane]:not([hidden])')?.dataset.pane,
@@ -799,6 +807,7 @@ async function restoreView(v){
   }
   window.scrollTo(0,v.scroll||0);
   if(v.kind)$('mask').scrollTop=v.mask||0;
+  if(v.tutor)showTutorSheet(v.tutor);
 }
 
 async function boot(v={}){
@@ -2054,9 +2063,76 @@ function initTutor(){
   addEventListener('resize', () => { if (pos && el.classList.contains('dragged')) place(pos.x, pos.y, false); });
 }
 
+let tutorSheet=null;
 function openTutor(){
-  tabSession.tutor(S.role==='teacher'?S.tid:0);
+  if(!tabSession.active||tutorSheet)return;
+  const task=S.role==='teacher'?S.tid:0;
+  const mobile=matchMedia('(max-width: 980px), (pointer: coarse)').matches ||
+    navigator.userAgentData?.mobile || /Mobi|Android|iPad/i.test(navigator.userAgent);
+  if(!mobile&&tabSession.tutorWindow(task))return;
+  showTutorSheet({task});
 }
+
+function showTutorSheet(view){
+  if(tutorSheet||!tabSession.active)return;
+  const dialog=document.createElement('dialog');
+  dialog.id='tutorSheet';
+  dialog.setAttribute('aria-label','小萌芽');
+  dialog.innerHTML='<div class="tutorStatus"><span>正在打开小萌芽…</span><button class="btn">返回</button></div>';
+  const status=dialog.firstChild, frame=document.createElement('iframe');
+  frame.title='小萌芽对话';
+  const viewport=window.visualViewport;
+  function fit(){
+    if(!viewport||viewport.scale!==1)return;
+    dialog.style.height=viewport.height+'px';
+    dialog.style.top=viewport.offsetTop+'px';
+  }
+  function dismiss(){
+    if(tutorSheet!==dialog)return;
+    tutorSheet=null;
+    viewport?.removeEventListener('resize',fit);
+    viewport?.removeEventListener('scroll',fit);
+    if(dialog.close)dialog.close();
+    dialog.remove();
+    if(S.role==='teacher'&&S.tid)mentor.refresh();
+  }
+  function back(){
+    if(tutorSheet!==dialog)return;
+    dismiss();
+    if(hasEntry&&history.state?.zhiyaTutor)history.back();
+  }
+  dialog.readView=()=>view;
+  dialog.dismiss=dismiss;
+  // 登录凭据留在父页。对话仅复用同一标签页的请求、退出与视图恢复逻辑。
+  frame.zhiyaTutor={
+    view,back,logout,request:tabSession.request,
+    get active(){return tabSession.active&&tutorSheet===dialog},
+    remember(read){dialog.readView=read;status.remove()}
+  };
+  frame.onload=()=>{
+    if(status.isConnected)status.firstChild.textContent='小萌芽暂时无法打开，请返回后重试';
+  };
+  frame.src='/agent';
+  dialog.prepend(frame);
+  status.querySelector('button').onclick=back;
+  dialog.addEventListener('cancel',e=>{e.preventDefault();back()});
+  tutorSheet=dialog;
+  let hasEntry=false;
+  try{
+    if(!history.state?.zhiyaTutor)history.pushState({zhiyaTutor:true},'');
+    hasEntry=true;
+  }catch{} // 内置浏览器可能禁用历史记录，仍可用左上角返回。
+  document.body.append(dialog);
+  if(dialog.showModal)dialog.showModal();
+  else dialog.setAttribute('open','');
+  fit();
+  viewport?.addEventListener('resize',fit);
+  viewport?.addEventListener('scroll',fit);
+}
+addEventListener('popstate',event=>{
+  if(!event.state?.zhiyaTutor)tutorSheet?.dismiss();
+  else if(S.role&&!tutorSheet)showTutorSheet({task:S.role==='teacher'?S.tid:0});
+});
 
 initTutor();
 tabSession.remember(currentView);

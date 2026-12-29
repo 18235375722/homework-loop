@@ -250,6 +250,13 @@ button.deckCard:hover{border-color:var(--brand-line);background:var(--side)}
  .hintline{margin:8px 0 0}
 }
 @media(max-width:360px){.hello h1{font-size:var(--heading)}.qcard{padding:8px}.top{padding:0 8px}.top .title{max-width:32%}}
+.top .classBack[hidden]{display:none}
+.top .classBack{width:40px;height:40px;color:var(--ink)}
+.top:has(.classBack:not([hidden])){padding-inline:8px}
+.top .title{min-width:0}
+.chatRetry{margin:auto;padding:24px;text-align:center;color:var(--ink2)}
+.chatRetry button{margin:16px 8px 0;background:white;color:var(--brand);font:inherit;
+  border-radius:8px;border:1px solid var(--line);padding:8px 16px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -263,13 +270,14 @@ button.deckCard:hover{border-color:var(--brand-line);background:var(--side)}
     <label class="searchChats"><span data-icon="search"></span><input type="search" placeholder="搜索对话" aria-label="搜索对话" id="filterChats" oninput="paintSessions()"></label>
     <div class="slist" id="slist"></div>
     <div class="side-foot">
-      <a href="/" onclick="if(window.opener&&!window.opener.closed){event.preventDefault();window.opener.focus();window.close()}"><span data-icon="back"></span>返回工作台</a>
+      <a href="/" onclick="returnToClass(event)"><span data-icon="back"></span>返回工作台</a>
       <div class="own"><span data-icon="person"></span><span id="who"></span><button class="iconbtn" data-icon="exit" aria-label="退出登录" title="退出登录" onclick="logout()"></button></div>
     </div>
   </aside>
   <button class="sideMask" aria-label="关闭会话列表" onclick="toggleSide()"></button>
   <div class="main">
     <div class="top">
+      <button class="iconbtn classBack" hidden onclick="returnToClass(event)" aria-label="返回上一页" data-icon="back"></button>
       <button class="iconbtn menu" onclick="toggleSide()" aria-label="打开会话列表" data-icon="panel"></button>
       <div class="title" id="ttl">小萌芽</div>
       <div class="sp"></div>
@@ -749,6 +757,13 @@ function renderLogin(){
   showAccess(document.querySelector('.app'),()=>location.reload());
 }
 
+function returnToClass(event){
+  event.preventDefault();
+  if(tabSession.back)return tabSession.back();
+  if(window.opener&&!window.opener.closed){window.opener.focus();window.close();return}
+  location.assign('/');
+}
+
 async function logout(){
   try{localStorage.removeItem(LS)}catch{}
   await tabSession.logout();
@@ -758,7 +773,13 @@ async function logout(){
 async function boot(){
   let cfg;
   try{ cfg = await api('/api/agent/config'); }
-  catch(e){ renderLogin(); return; }
+  catch(e){
+    // 会话失效由 tabSession 统一处理，短暂断网只提示重试。
+    if(tabSession.active)document.querySelector('.app').innerHTML=
+      '<div class="chatRetry">暂时无法连接小萌芽<br><button onclick="returnToClass(event)">返回</button>'+
+      '<button onclick="location.reload()">重试</button></div>';
+    return;
+  }
 
   S.role = cfg.role;
   document.querySelector('.side-foot a').lastChild.textContent=cfg.role==='teacher'?'返回工作台':'返回作业';
@@ -783,7 +804,11 @@ async function boot(){
   if(innerWidth>820)$('input').focus();
 }
 
-tabSession.remember(()=>({chat:S.cur,task:tabSession.view.task}));
+if(tabSession.back){
+  document.querySelector('.classBack').hidden=false;
+  addEventListener('pagehide',()=>S.controller?.abort());
+}
+tabSession.remember(()=>({chat:S.cur||tabSession.view.chat,task:tabSession.view.task}));
 if(tabSession.active)boot();
 else renderLogin();
 </script>

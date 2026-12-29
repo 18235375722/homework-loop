@@ -1,5 +1,9 @@
 // 同一标签页的刷新可继续会话。普通导航、返回缓存、复制标签页都从登录页开始。
 const tabSession=(()=>{
+  // 仅工作台主动创建的同源对话框能使用父页的请求方法。独立打开 /agent 仍走原有登录流程。
+  if(location.pathname==='/agent'&&window.frameElement?.zhiyaTutor){
+    return window.frameElement.zhiyaTutor;
+  }
   const slot='zhiya.resume.'+location.pathname, handoff='zhiya.openTutor', signal='zhiya.accountChange';
   const nav=performance.getEntriesByType('navigation')[0];
   const reload=nav?nav.type==='reload':performance.navigation?.type===1;
@@ -71,13 +75,16 @@ const tabSession=(()=>{
     try{await pending}catch{}finally{clearTimeout(timeout)}
     lock();
   }
-  function tutor(task){
-    if(!key)return;
-    // 仅主动点开小助教时，新窗口可以读取这一次交接。
-    try{sessionStorage.setItem(handoff,JSON.stringify({key,task}))}catch{}
-    try{window.open('/agent','_blank')}finally{take(handoff)}
+  function tutorWindow(task){
+    if(!key||leaving)return false;
+    // 桌面端保留单独窗口。存储不可用或窗口被拦截时由工作台改为页内打开。
+    try{
+      sessionStorage.setItem(handoff,JSON.stringify({key,task}));
+      return !!window.open('/agent','_blank');
+    }catch{return false}
+    finally{take(handoff)}
   }
   const login=(role,username,password)=>authenticate('/api/login',{role,username,password});
   const register=data=>authenticate('/api/register',data);
-  return {request,login,register,logout,tutor,get active(){return !!key},view,remember(fn){readView=fn}};
+  return {request,login,register,logout,tutorWindow,get active(){return !!key},view,remember(fn){readView=fn}};
 })();
