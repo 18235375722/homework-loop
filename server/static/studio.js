@@ -101,6 +101,36 @@ function submissionsPanel(){
       <p>${todo?'需要核定、重拍或重新处理的作业会出现在这里。':'学生可以在线提交，老师也可以批量上传纸质作业。'}</p>
       <button class="btn" onclick="${todo?"goDesk('studio')":S.tid?'openBatch()':'openTaskModal()'}">${todo?'返回工作台':S.tid?'批量收卷':'新建作业'}</button></section>`}`;
 }
+function bookArt(id){
+  return `<svg class="bookArt" aria-hidden="true" viewBox="0 0 370 205" fill="none">
+    <defs>
+      <linearGradient id="${id}-pagesL" x2=".9" y2=".4"><stop stop-color="#faffec"/><stop offset=".72" stop-color="#fafaea"/><stop offset="1" stop-color="#bddfc7"/></linearGradient>
+      <linearGradient id="${id}-pagesR" x2="1" y2=".24"><stop stop-color="#a2d7ba"/><stop offset=".24" stop-color="#e7f7d5"/><stop offset="1" stop-color="#fffbe3"/></linearGradient>
+      <linearGradient id="${id}-leafHi" x2=".35" y2="1"><stop stop-color="#ecffae"/><stop offset="1" stop-color="#77da95"/></linearGradient>
+      <linearGradient id="${id}-leafLo" x2="1" y2=".3"><stop stop-color="#63d89a"/><stop offset="1" stop-color="#0a916b"/></linearGradient>
+    </defs>
+    <circle cx="194" cy="117" r="104" fill="#8ddf9a" opacity=".1"/>
+    <g stroke="#d9ffba" opacity=".25"><circle cx="194" cy="117" r="123"/><ellipse cx="195" cy="118" rx="179" ry="49" transform="rotate(-19 195 118)" stroke-dasharray="3 5"/></g>
+    <ellipse cx="192" cy="180" rx="128" ry="12" fill="#053629" opacity=".32"/>
+    <path fill="#064d40" d="m45 144 51-40 93 12 95-10 53 43-3 9-137 29-15-1-136-32z"/>
+    <path fill="#9cdda2" d="m46 144 47-41 96 13 96-10 52 42-139 31-18-1z"/>
+    <path fill="#7eb5a0" d="m60 141 24-30 106 29 106-28 25 35-130 29-131-27z"/>
+    <path fill="#d8e9ce" d="m58 138 30-40 102 23 104-17 29 40-132 29-133-28z"/>
+    <path fill="#99c2ae" d="m59 139 26-35 105 21 108-15 24 35c-58-1-101 8-131 28-40-22-83-28-132-34"/>
+    <path fill="url(#${id}-pagesL)" d="m62 134 32-44c39 0 77 13 96 33l1 49c-33-23-78-36-129-38"/>
+    <path fill="url(#${id}-pagesR)" d="m191 172-1-49c26-24 58-31 99-26l29 43c-55-6-93 8-127 32"/>
+    <path d="M191 171c16-27 44-46 87-51l-11-30c-33 0-60 12-77 33" fill="#effdd8" opacity=".48"/>
+    <g stroke="#68a887" stroke-width="2" stroke-linecap="round" opacity=".43"><path d="M99 107q31 2 64 19m-69-11q36 2 64 18m-68-10q30 2 52 11m72-6q29-15 63-16m-59 23q33-14 65-15m-41 14q25-7 46-6"/></g>
+    <path fill="#f2b448" d="M246 147q8-3 17-4l9 24-9-2-5 7z"/>
+    <path d="M191 141q-10-42 8-73m-10 45q-6-22-25-32" stroke="#368b59" stroke-width="5" stroke-linecap="round"/>
+    <path fill="url(#${id}-leafLo)" d="M185 96c-43 6-62-12-65-43 40-2 65 13 65 43"/>
+    <path fill="url(#${id}-leafHi)" d="M120 53c32 6 51 22 65 43-43 6-62-12-65-43"/>
+    <path fill="url(#${id}-leafHi)" d="M192 86c-4-36 23-58 72-61-4 48-34 67-72 61"/>
+    <path fill="url(#${id}-leafLo)" d="M192 86q30-41 72-61c-4 48-34 67-72 61"/>
+    <path fill="#ffdb82" d="m98 27 3 11 10 3-10 3-3 11-3-11-10-3 10-3zM289 62l2 8 8 2-8 2-2 8-2-8-8-2 8-2z"/>
+    <circle cx="68" cy="86" r="3" fill="#ebffc2"/><circle cx="322" cy="92" r="3.5" fill="#d5ee85"/>
+  </svg>`;
+}
 function sequence(d){
   const subs=S.state.subs, submitted=new Set(subs.map(x=>x.no)).size;
   const n=S.state.students.length, todo=pendingSubs().length, p=d.points[0];
@@ -137,7 +167,7 @@ function sequence(d){
   return `<section class="journey">
     <div id="mentorHero">${briefing}</div>
     <div class="defaultNext" ${briefing?'hidden':''}>
-    <div class="nextAction"><div class="focusText">
+    <div class="nextAction">${bookArt("task")}<div class="focusText">
       <h2>${esc(title)}</h2><p>${esc(note)}</p><div class="row"><button class="btn" onclick="${action}">${label} ${icon('arrow')}</button>
       ${other?`<button class="glass" onclick="${link}">${other}</button>`:''}</div></div></div>
     </div>
@@ -182,7 +212,7 @@ function lessonPanel(){
   if(!S.tid&&['studio','lessons'].includes(S.tab)){
     const first=S.state.view.admin&&!S.state.students.length;
     return `<section class="newRoom">
-      ${icon(first?'group':'book')}
+      ${bookArt('welcome')}
       <h2>${first?'班级还没有学生':'暂无作业'}</h2>
       <div class="row">${first?`<button class="btn red" onclick="openAccountModal()">${icon('plus')}添加学生</button>`:''}
       <button class="btn ${first?'':'red'}" onclick="openTaskModal()">${icon('book')}新建作业</button></div>

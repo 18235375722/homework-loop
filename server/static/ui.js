@@ -38,6 +38,20 @@ function icon(name){
   return `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${uiPaths[name]}"/></svg>`;
 }
 const symbolMark='<img class="zhiyaMark" src="/zhiya.svg" width="32" height="32" alt="">';
+const budMark=`<svg viewBox="0 0 72 72" class="budFace" aria-hidden="true">
+    <path fill="#064e3d" opacity=".12" d="M11 60Q36 49 61 60Q36 74 11 60"/>
+    <path d="M35 30Q36 19 45 11" fill="none" stroke="#117e52" stroke-width="4" stroke-linecap="round"/>
+    <path d="M36 23Q32 4 13 8Q14 26 36 23" fill="#5bc96f"/>
+    <path d="M37 20Q38 3 59 3Q58 23 37 20" fill="#1da769"/>
+    <path d="M37 21L50 11M34 22L21 13" stroke="#ddf8a2" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M10 44Q10 24 36 22Q62 24 62 44Q63 62 36 63Q9 62 10 44" fill="#b5ebcd" stroke="#047655" stroke-width="2.2"/>
+    <ellipse cx="36" cy="41" rx="24.5" ry="18.3" fill="#fffff4"/>
+    <path d="M14 40Q35 27 58 38Q52 20 30 24Q19 26 14 40" fill="#e3f9cc"/>
+    <g fill="#145342"><ellipse cx="26" cy="42" rx="3" ry="4.4"/><ellipse cx="46" cy="42" rx="3" ry="4.4"/></g>
+    <g fill="#fff"><circle cx="25" cy="40" r="1.2"/><circle cx="45" cy="40" r="1.2"/></g>
+    <g fill="#ffbc9c"><ellipse cx="19" cy="48" rx="4" ry="2"/><ellipse cx="53" cy="48" rx="4" ry="2"/></g>
+    <path d="M32 48Q36 53 40 48" stroke="#145342" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path fill="#ffb544" d="M59 22l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg>`;
 const brand=symbolMark+'知芽';
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
 
@@ -48,33 +62,42 @@ function showAccess(root,done,mode='teacher'){
   root.innerHTML=`<section class="access"><div class="accessSheet">
      <aside class="gardenCover">
        <div class="logo">${brand}</div>
-       <p>每一道错题，<br>都会长成<em>新芽。</em></p>
-       <svg class="garden" viewBox="0 0 500 296" aria-hidden="true" fill="none">
-         <circle cx="360" cy="117" r="51" fill="#f8db93"/>
-         <path d="M0 133C113 110 182 200 291 168S427 100 500 99V296H0Z" fill="#bbdfc7"/>
-         <path d="M0 212Q136 122 289 178T500 177V296H0" fill="#8ac7a6"/>
-         <path d="M0 252C139 231 323 197 500 230V296H0Z" fill="#52a987"/>
-         <path d="M0 246Q120 278 287 244T500 202V296H0" fill="#258367"/>
-         <ellipse cx="247" cy="245" rx="152" ry="10" fill="#11654e" opacity=".32"/>
-         <path d="M250 245Q214 222 89 233L134 172L250 184L366 172L411 233Q286 222 250 245Z" fill="#0a5344" stroke="#0a5344" stroke-width="8" stroke-linejoin="round"/>
-         <path d="M250 240Q209 216 95 228L133 172L250 186L367 172L405 228Q291 216 250 240" fill="#ebd6a2"/>
-         <path d="M250 233Q197 207 97 222L135 164Q205 151 250 184Q295 151 365 164L403 222Q303 207 250 233" fill="#fff6de"/>
-         <path d="M250 227Q205 189 110 211L145 153Q205 135 250 184Q295 135 355 153L390 211Q295 189 250 227" fill="#fffefa"/>
-         <path d="M250 227V184Q291 140 355 153L390 211Q302 190 250 227" fill="#fff9ea"/>
-         <path d="M316 204L334 204L358 248L345 242L338 251Z" fill="#efa44c"/>
-         <path d="M250 196Q229 119 300 78" stroke="#11684d" stroke-width="6" stroke-linecap="round"/>
-         <path d="M253 134C250 68 291 39 350 38C346 93 322 122 253 134" fill="#41a766"/>
-         <path d="M253 134Q329 109 350 38Q349 120 253 134" fill="#1d875c"/>
-         <path d="M248 158C198 160 166 136 156 88C215 85 242 109 248 158" fill="#198565"/>
-         <path d="M248 158Q182 143 156 88Q168 166 248 158" fill="#076b52"/>
-         <path d="M248 157Q227 119 182 102M255 133Q273 96 322 60" stroke="#b7d993" stroke-linecap="round" stroke-width="2"/>
-       </svg>
+       <p>每一道错题，<br>都会长成<em>新芽</em>。</p>
+       <svg class="garden" viewBox="0 0 520 328" aria-hidden="true" fill="none">
+  <defs>
+    <linearGradient id="leaf" x2="1" y2="1"><stop stop-color="#C6F159"/><stop offset=".55" stop-color="#4DCF78"/><stop offset="1" stop-color="#00A469"/></linearGradient>
+    <linearGradient id="leafDark" x2="0" y2="1"><stop stop-color="#06BE8A"/><stop offset="1" stop-color="#0a604c"/></linearGradient>
+    <linearGradient id="paper"><stop stop-color="#fffef5"/><stop offset=".8" stop-color="#fffcdf"/><stop offset="1" stop-color="#e9d9ac"/></linearGradient>
+    <path id="page" d="M260 251Q204 204 93 240L146 174Q218 151 260 198Z"/>
+    <path id="spark" d="M0 -12Q1 0 10 0Q0 1 0 12Q-1 0 -10 0Q0 -1 0 -12"/>
+  </defs>
+  <circle cx="364" cy="117" r="70" fill="#FFCF5D" opacity=".8"/>
+  <path d="M0 193Q52 128 144 169T343 177T520 98V328H0" fill="#B8EBC7"/>
+  <path d="M0 140Q76 146 168 214T365 211T520 169V328H0" fill="#7EDBB2"/>
+  <path d="M0 282Q75 176 249 250T520 211V328H0" fill="#2BB78C"/>
+  <path d="M0 281Q129 333 298 271T520 262V328H0" fill="#069374"/>
+  <ellipse cx="260" cy="276" rx="170" ry="20" fill="#155d49" opacity=".45"/>
+  <path d="M77 251L137 181L260 207L383 181L443 251Q334 239 260 275Q186 239 77 251" fill="#104c3c" stroke="#104c3c" stroke-width="9" stroke-linejoin="round"/>
+  <path d="M83 247L143 178L260 205L377 178L437 247Q342 236 260 270Q178 236 83 247" fill="#f3d497"/>
+  <use href="#page" fill="url(#paper)"/><use href="#page" transform="translate(520 0) scale(-1 1)" fill="url(#paper)"/>
+  <path d="M112 230Q205 201 260 251Q315 201 408 230M103 245Q191 230 253 260M417 245Q329 230 267 260" stroke="#d5b779" stroke-width="1.5"/>
+  <path fill="#ffad3c" d="M318 228l22-2 17 47-13-5-8 12z"/>
+    <path d="M260 226Q246 137 297 92" stroke="#176e46" stroke-width="7" stroke-linecap="round"/>
+  <path d="M267 136Q250 43 366 30Q376 125 267 136" fill="url(#leaf)"/>
+  <path d="M267 136Q332 115 366 30Q376 125 267 136" fill="#288653" opacity=".48"/>
+  <path d="M259 170Q169 165 156 86Q252 79 259 170" fill="url(#leafDark)"/>
+  <path d="M259 170Q222 124 156 86Q169 165 259 170" fill="#126a51" opacity=".6"/>
+  <path d="M260 175Q235 131 178 100M265 143Q288 95 346 51" stroke="#dcf4a5" stroke-width="2" stroke-linecap="round"/>
+  <g fill="#fff9d2"><use href="#spark" x="121" y="130"/><use href="#spark" x="399" y="150"/><use href="#spark" x="241" y="54"/></g>
+  <g stroke="#13857A" opacity=".55" stroke-width="2"><path d="M61 89l28-29 11 40zM75 75l6 7 7-7M432 47l19 8m-5-14-9 20"/><circle cx="204" cy="35" r="5"/></g>
+  <path d="M0 293Q38 308 97 286T165 328H0M421 328Q441 273 520 293V328" fill="#057761"/>
+</svg>
      </aside>
     <form class="accessForm" method="post">
       <header><h1>${title}</h1></header>
       ${signup?'':`<div class="roleSwitch" role="group" aria-label="登录身份">
-        <button type="button" data-mode="teacher" aria-pressed="${!student}">教师</button>
-        <button type="button" data-mode="student" aria-pressed="${student}">学生</button>
+        <button type="button" data-mode="teacher" aria-pressed="${!student}">${icon("staff")}教师</button>
+        <button type="button" data-mode="student" aria-pressed="${student}">${icon("book")}学生</button>
       </div>`}
       ${signup?`<label>教师姓名<input name="name" autocomplete="name" id="lg-name" maxlength="24" required></label>
         <label>新班级名称<input name="classroom" id="lg-class" autocomplete="off" maxlength="40" placeholder="例如 高一（3）班" required></label>`:''}
@@ -84,7 +107,7 @@ function showAccess(root,done,mode='teacher'){
         <input name="password" id="lg-pass" type="password" ${signup?'minlength="10" maxlength="128" placeholder="至少 10 位" autocomplete="new-password"':'autocomplete="current-password"'} required>
         <button type="button" aria-label="显示密码" aria-pressed="false" class="reveal">${icon('eye')}</button></div>
       <div id="lg-err" role="alert"></div>
-      <button class="enter" type="submit">${signup?'注册并创建班级':'登录'}</button>
+      <button class="enter" type="submit">${signup?'注册并创建班级':'登录'}${icon('arrow')}</button>
       <footer>${student?'忘记密码请联系班主任':signup?'已有账号？<button type="button" data-mode="teacher">返回登录</button>':'<button type="button" data-mode="register">注册班主任账号</button>'}
       ${chat?'<a href="/">返回知芽</a>':''}</footer>
     </form></div></section>`;
@@ -105,7 +128,7 @@ function showAccess(root,done,mode='teacher'){
     if(enter.disabled)return;
     const fields=Object.fromEntries(new FormData(form));
     fields.username=fields.username.trim();
-    const label=enter.textContent;
+    const label=enter.innerHTML;
     enter.textContent=signup?'正在注册…':'正在登录…';
     form.querySelectorAll('button').forEach(b=>b.disabled=true);
     err.textContent='';
@@ -117,7 +140,7 @@ function showAccess(root,done,mode='teacher'){
     }catch(e){
       err.textContent=e.message||'连接失败，请稍后重试';
       form.querySelectorAll('button').forEach(b=>b.disabled=false);
-      enter.textContent=label;
+      enter.innerHTML=label;
     }
   };
 }

@@ -856,7 +856,7 @@ function render(){
   thumbObserver?.disconnect();
   document.body.classList.toggle('teacherMode',S.role==='teacher');
   $('who').innerHTML = S.role==='student'
-    ? `${esc(S.name)}<span style="color:#ddd">|</span><span class="link" onclick="openPwdModal()">改密码</span><span style="color:#ddd">|</span><span class="link" onclick="logout()">退出</span>` : '';
+    ? `<span class="pupilName">${esc(S.name)}</span><button type="button" class="link" onclick="openPwdModal()">改密码</button><button type="button" class="link" onclick="logout()">退出</button>` : '';
   // 老师可打开教学简报，学生直接进入问答。
   $('tutor').classList.toggle('on', !!S.role);
   if (!S.role){

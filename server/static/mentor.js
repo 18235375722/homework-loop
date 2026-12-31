@@ -1,7 +1,7 @@
 // 教师端只渲染当前登录、班级、学科和作业对应的简报。
 const mentor=(()=>{
   let timer,observer;
-  const face=()=>'<span class="budFace">'+icon('chat')+'</span>';
+  const face=()=>budMark;
   const current=()=>S.brief?.tid===S.tid?S.brief:null;
   const path=()=>'/api/mentor/'+S.tid;
   const inPanel=()=>$('modal')?.dataset.kind==='mentor';
@@ -96,8 +96,8 @@ const mentor=(()=>{
     const r=current();
     if(!r||!r.total||!r.final&&!r.waiting&&!r.auto)return '';
     const title=ready(r)?r.deck.taught?'跟进「'+r.points[0].point+'」的掌握情况':'「'+r.points[0].point+'」整课已备好':r.headline;
-    return `<section class="nextAction budHero"><div class="focusText">
-      <button class="budBy" onclick="mentor.open()">${icon('chat')}教学简报</button>
+    return `<section class="nextAction budHero">${bookArt("brief")}<div class="focusText">
+      <button class="budBy" onclick="mentor.open()">${face()}教学简报</button>
       <h2>${esc(title)}</h2><p>${esc(r.why)}</p>
       <div class="row">${cta(r)}<button class="glass" onclick="mentor.open()">全班分析</button></div>
       </div></section>
@@ -121,7 +121,7 @@ const mentor=(()=>{
     const r=current();
     for(const b of document.querySelectorAll('.budTabs button'))b.setAttribute('aria-pressed',String(b.dataset.part===S.briefPage));
     if(!r){$('briefBody').innerHTML='<div class="empty">正在核对作业和复测记录…</div>';return}
-    $('briefBody').innerHTML=`<div class="budSource">${esc(S.state.view.roomName)}　/　${esc(r.title)}　·　${r.today}</div>`+
+    $('briefBody').innerHTML=`<div class="budSource"><span>${esc(S.state.view.roomName)} / ${esc(r.title)}</span><time>${esc(r.today)}</time></div>`+
       (S.briefPage==='follow'?follow(r):S.briefPage==='class'?roster(r):brief(r));
   }
   function metrics(entries){
