@@ -745,7 +745,7 @@ function currentView(){
     role:S.role,room:S.state.view?.room,discipline:S.state.view?.subject,
     tid:S.tid,tab:S.tab,stab:S.stab,student:S.selStu,last:S.last?.id,mode:S.mode,
     tutor:tutorSheet?.readView(),
-    subject:S.subject,progress:S.progress,scroll:scrollY,mask:$('mask').scrollTop,
+    subject:S.subject,bookTask:S.bookTask,progress:S.progress,scroll:scrollY,mask:$('mask').scrollTop,
     kind,brief:S.briefPage,sub:kind==='sub'?+modal.dataset.sid:0,wb:kind==='wb'?+modal.dataset.uid:0,
     lesson:kind==='lesson'?lesson?.id:0,pane:modal.querySelector('[data-pane]:not([hidden])')?.dataset.pane,
     summary:$('printwrap').classList.contains('on'),named:$('handoutMode').value==='1',lottery:!!$('rollBoard'),
@@ -839,7 +839,7 @@ async function boot(v={}){
     if(S!==session||S.tab!==tab)return;
   }else{
     S.mode=v.mode==='text'?'text':'photo';
-    S.subject=v.subject||'';S.progress=v.progress||'';
+    S.subject=v.subject||'';S.bookTask=v.bookTask||'';S.progress=v.progress||'';
     const subs=st.subs||[];
     const g=subs.find(x=>x.status==='grading'||x.verify==='pending')||subs.find(x=>x.id===v.last);
     if(g){
@@ -863,7 +863,17 @@ function render(){
     showAccess(app,()=>boot());
     return;
   }
-  if (S.role === 'student') { app.innerHTML = studentView(); bindFile(); labelTables(app); return; }
+  if (S.role === 'student') {
+    // 别的作业批改完成也会触发重绘，按课程和轮次保留正在作答的内容。
+    const drafts=new Map(Array.from(app.querySelectorAll('.growthForm'),f=>
+      [f.dataset.round,[f.elements.answer.value,f.elements.confidence.value]]));
+    app.innerHTML = studentView();
+    for(const f of app.querySelectorAll('.growthForm')){
+      const draft=drafts.get(f.dataset.round);
+      if(draft)[f.elements.answer.value,f.elements.confidence.value]=draft;
+    }
+    bindFile();labelTables(app);return;
+  }
   app.innerHTML = teacherView();
   mentor.mount();
   labelTables(app);
@@ -1084,8 +1094,9 @@ async function pollSub(sid){
     S.last = sub;
     if (sub.status !== 'grading' && sub.verify !== 'pending'){
       S.subId = null;
+      S.wb = null;
       if (S.stab === 'wrong') reloadWrong();
-      else S.wb = null;
+      if (S.stab === 'growth') loadGrowth();
       render();
       refreshState();                      // 同步「我的提交」列表
       return;
@@ -1775,6 +1786,7 @@ function wbSummary(ws){
 /* 一道错题 + 举一反三 */
 function wqCard(w){
   const got = S.sim[w.id];
+  const analysis=w.stem&&w.analysis?.startsWith(w.stem)?w.analysis.slice(w.stem.length).trim():w.analysis;
   let inner = '';
   if (got === 'loading') inner = `<div class="sim"><span class="muted">正在出题，几秒钟…</span></div>`;
   else if (Array.isArray(got) && got.length) {
@@ -1788,15 +1800,16 @@ function wqCard(w){
     <div class="wq-h">
       <span class="pt">${esc(w.point)}</span>
       <span class="tag warn">${esc(w.error_type)}</span>
-      ${w.need_review ? '<span class="tag">待核定</span>' : ''}
+      ${w.corrected?'<span class="tag green">重交后答对</span>':''}
       ${w.mastered ? '<span class="tag green">自评已掌握</span>' : ''}
-      <span class="src">${esc((w.subject||'').trim()||'未分类')} · ${esc(w.task || '')}${w.no ? ' · 第 ' + esc(w.no) + ' 题' : ''}</span>
+      <span class="src">${esc((w.subject||'').trim()||'未分类')} · ${esc(w.task || '')}${w.attempts>1?' · 第 '+w.attempt+' 次提交':''}${w.no ? ' · 第 ' + esc(w.no) + ' 题' : ''}</span>
     </div>
+    ${w.stem?`<div class="wq-stem">${fmtOpts(w.stem)}</div>`:''}
     <div class="wq-body">
       <div class="wq-cell bad"><i>我的作答</i>${esc(w.answer) || '<span class="muted">空着没写</span>'}</div>
       <div class="wq-cell"><i>正确答案</i>${esc(w.correct_answer) || '<span class="muted">—</span>'}</div>
     </div>
-    ${w.analysis ? `<div class="wq-ana">${nl(w.analysis)}</div>` : ''}
+    ${analysis ? `<div class="wq-ana">${nl(analysis)}</div>` : ''}
     <div class="wq-tools">
       ${w.photo ? `<button class="btn sm" data-photo="${esc(w.photo)}" onclick="viewPhoto('/uploads/'+encodeURIComponent(this.dataset.photo))">看原卷</button>` : ''}
       ${w.need_review ? '<span class="muted">核定后即可练习和自评</span>' : `
@@ -1809,13 +1822,16 @@ function wqCard(w){
 
 async function askSimilar(id){
   if (S.simBusy[id]) return;
+  const session=S;
   S.simBusy[id] = 1; S.sim[id] = 'loading'; rerenderWrong();
   try{
     const j = await api('/api/items/' + id + '/similar', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'
     });
+    if(S!==session)return;
     S.sim[id] = j.items || [];
   }catch(e){
+    if(S!==session)return;
     S.sim[id] = null;
     toast(e.message);
   }
@@ -1825,13 +1841,13 @@ async function askSimilar(id){
 
 function rerenderWrong(){
   if ($('modal').dataset.kind === 'wb' && S.wbStu) { renderStudentModal(); return; }
-  render();
+  if(S.stab==='wrong')render();
 }
 
 /* ---------- 学生端错题本 ---------- */
 async function setStab(t){
   S.stab = t;
-  if(t==='growth'){render();return loadGrowth()}
+  if(t==='growth'){if(S.growth)render();return loadGrowth()}
   if (t === 'wrong') return reloadWrong();
   render();
 }
@@ -1857,36 +1873,65 @@ function studentTabs(){
     <button class="tab ${S.stab==='growth'?'on':''}" onclick="setStab('growth')">${icon('seed')}成长计划</button>
   </div>`;
 }
+function studyNotice(info){
+  return [info.grading?`${info.grading} 次提交正在批改`:'',
+          info.waiting?`${info.waiting} 道题待老师核定`:'',
+          info.retry?`${info.retry} 次提交未能批改`:''].filter(Boolean).join(' · ');
+}
 function bookContent(d, teacher=false){
-  const all = d.wrongs || [];
-  if (!all.length) return '<div class="card empty">还没有错题</div>';
+  const all=d.wrongs||[],notice=studyNotice(d);
+  const refresh=teacher?'':'<button class="btn sm" onclick="reloadWrong()">刷新</button>';
+  const head=`<div class="wb-head"><h3>${teacher?'复习进度':'我的错题本'}</h3><div class="spacer"></div>${refresh}</div>`;
+  if(!all.length){
+    const title=d.confirmed?'已核定的题目全部答对了':notice?'暂无已确认的错题':'还没有批改记录';
+    return `<section class="card">${head}<div class="bookEmpty">
+      ${icon(d.confirmed?'check':'book')}<h3>${title}</h3>
+      <div class="muted">${esc(notice)||(d.confirmed?'暂无错题':teacher?'学生提交作业后会自动收录错题。':'提交作业后，已确认的错题会自动收录。')}</div>
+      ${teacher?'':d.confirmed?`<button class="btn red" onclick="setStab('growth')">去成长计划复习</button>`:
+          `<button class="btn red" onclick="setStab('work')">查看作业</button>`}
+      </div></section>`;
+  }
   const subjectOf = w => (w.subject || '').trim() || '未分类';
   const counts = new Map();
   all.forEach(w=>counts.set(subjectOf(w),(counts.get(subjectOf(w)) || 0)+1));
   if (!counts.has(S.subject)) S.subject = '';
-  const scope = all.filter(w=>!S.subject || subjectOf(w)===S.subject);
+  const bySubject = all.filter(w=>!S.subject || subjectOf(w)===S.subject);
+  const tasks=new Map();
+  for(const w of bySubject){
+    const id=String(w.task_id);
+    if(!tasks.has(id))tasks.set(id,{title:w.task,n:0});
+    tasks.get(id).n++;
+  }
+  if(!tasks.has(S.bookTask))S.bookTask='';
+  const scope=bySubject.filter(w=>!S.bookTask||String(w.task_id)===S.bookTask);
   const done = scope.filter(w=>w.mastered).length;
-  const state = w=>w.need_review ? 'pending' : w.mastered ? 'done' : 'todo';
-  const visible = scope.filter(w=>!S.progress || state(w)===S.progress);
-  const groups = [['','全部状态'],['todo','待复习'],['done','已掌握'],['pending','待核定']];
+  const groups = [['','全部状态'],['todo','待复习'],['done','已掌握'],['corrected','重交后答对']];
+  if(!groups.some(([key])=>key===S.progress))S.progress='';
+  const matches = (w,key)=>!key||(key==='corrected'?w.corrected:key==='done'?w.mastered:!w.mastered);
+  const visible = scope.filter(w=>matches(w,S.progress));
   const points = pointStat(visible);
   const options = [...counts].map(([name,n])=>
     `<option value="${esc(name)}" ${S.subject===name?'selected':''}>${esc(name)} · ${n}</option>`).join('');
   return `<section class="card">
-    <div class="wb-head"><h3>${teacher?'复习进度':'我的错题本'}</h3><div class="spacer"></div>
-      ${teacher?'':'<button class="btn sm" onclick="reloadWrong()">刷新</button>'}</div>
+    ${head}
+    ${notice?`<div class="bookNotice">${esc(notice)}</div>`:''}
     <div class="wb-progress"><progress max="${scope.length}" value="${done}" aria-label="自评已掌握"></progress>
       <b>自评已掌握 ${done} / ${scope.length} 题</b></div>
     <div class="wb-filters">
-      <label class="f"><span>学科</span><select onchange="S.subject=this.value;S.progress='';rerenderWrong()">
+      <label class="f"><span>学科</span><select onchange="S.subject=this.value;S.bookTask='';S.progress='';rerenderWrong()">
         <option value="">全部学科 · ${all.length}</option>${options}</select></label>
       <label class="f"><span>复习状态</span><select onchange="S.progress=this.value;rerenderWrong()">
-        ${groups.map(([key,title])=>`<option value="${key}" ${S.progress===key?'selected':''}>${title} · ${scope.filter(w=>!key||state(w)===key).length}</option>`).join('')}
+        ${groups.map(([key,title])=>`<option value="${key}" ${S.progress===key?'selected':''}>${title} · ${scope.filter(w=>matches(w,key)).length}</option>`).join('')}
       </select></label>
+      ${tasks.size>1?`<label class="f bookTask"><span>作业</span>
+        <select onchange="S.bookTask=this.value;S.progress='';rerenderWrong()">
+          <option value="">全部作业 · ${bySubject.length} 题</option>
+          ${[...tasks].map(([id,t])=>`<option value="${esc(id)}" ${S.bookTask===id?'selected':''}>${esc(t.title)} · ${t.n} 题</option>`).join('')}
+        </select></label>`:''}
     </div>
     ${visible.length ? wbSummary(visible) : ''}
     <div class="chips">${points.slice(0,6).map(([p,n])=>`<span class="chip">${esc(p)} · ${n} 次</span>`).join('')}</div>
-    <div class="muted" style="margin-top:8px">${teacher?'进度由学生自评，保留原始成绩。':'先独立订正，再练三道同类题。标记只记录复习进度，不改变成绩。'}</div>
+    <div class="muted" style="margin-top:8px">已检查 ${d.assignments} 份作业的 ${d.submissions} 次提交，按次保留错题。</div>
   </section>
   ${visible.length ? visible.map(w=>wqCard(w)).join('') : `<div class="card empty">当前筛选下没有题目　<button class="btn sm" onclick="S.progress='';rerenderWrong()">查看全部状态</button></div>`}`;
 }
@@ -1911,7 +1956,8 @@ function wrongPage(){
   const body = S.wb ? bookContent(S.wb) : S.wbError
     ? '<div class="card empty">错题读取失败　<button class="btn sm" onclick="reloadWrong()">重试</button></div>'
     : '<div class="card empty">正在整理你的错题…</div>';
-  return `<div class="wrap slim">${studentTabs()}${body}</div>`;
+  const warning=S.wb&&S.wbError?'<div class="msg warn">更新失败，当前显示上次的记录。<button class="btn sm" onclick="reloadWrong()">重试</button></div>':'';
+  return `<div class="wrap slim">${studentTabs()}${warning}${body}</div>`;
 }
 
 /* ---------- 老师端「我的班级」 ---------- */
@@ -1924,10 +1970,10 @@ function stuCard(s){
     </div>
     <div class="stu-m">
       <div><b>${s.avg || 0}</b>平均分</div>
-      <div class="w"><b>${s.wrong || 0}</b>错题</div>
-      <div><b>${s.subs || 0}</b>次提交</div>
+      <div class="w"><b>${s.book_count ?? s.wrong ?? 0}</b>累计错题</div>
+      <div><b>${s.attempts ?? s.subs ?? 0}</b>次提交</div>
     </div>
-    <div class="chips">${ch || '<span class="chip">暂无错题</span>'}</div>
+    <div class="chips">${ch || (s.book_count?'<span class="chip">查看历史错题</span>':'<span class="chip">暂无错题</span>')}</div>
   </div>`;
 }
 function classView(){
@@ -1968,7 +2014,7 @@ function classView(){
 
 async function openStudent(uid,filters={}){
   S.wbStu = null;
-  S.subject = filters.subject||''; S.progress = filters.progress||'';
+  S.subject = filters.subject||''; S.bookTask=filters.bookTask||''; S.progress = filters.progress||'';
   $('modal').dataset.uid=uid;
   $('modal').dataset.kind = 'wb';
   $('modal').innerHTML = `<div class="modal-h"><h3>错题本</h3><div class="spacer"></div>

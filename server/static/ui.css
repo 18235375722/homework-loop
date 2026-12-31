@@ -297,3 +297,31 @@ body .nextAction button:focus-visible{outline-color:#ffed93}
   .fab,.fab svg{transition:none}
   .fab:hover svg{transform:none}
 }
+
+/* 错题收录和学生自主复习 */
+.wb-filters .bookTask{grid-column:1/-1}
+.bookEmpty{display:grid;justify-items:center;text-align:center;gap:16px;padding:32px 0}
+.bookEmpty>.ico{width:32px;height:32px;color:var(--brand)}
+.bookNotice{margin-top:16px;color:var(--ink2);font-size:var(--caption)}
+.wq-stem,.selfStem{white-space:pre-wrap;line-height:1.7}
+.wq-stem{margin:8px 0 16px;font-weight:500}
+.wq-h .src{overflow-wrap:anywhere}
+.selfLead{border:1px solid var(--brand-line);border-radius:16px;padding:24px;display:grid;gap:8px;
+  background:linear-gradient(120deg,#dff8ed,#f3fcde)}
+.selfLead .row{gap:8px}
+.selfLead .tag{display:inline-flex;align-items:center;gap:8px;background:#ffffffb3;color:var(--brand-d)}
+.selfLead h3{font-size:var(--title);margin:8px 0 0}
+.selfTopic{color:var(--ink2);margin-bottom:8px}
+.classPracticeHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:24px 0 16px}
+.classPracticeHead b{color:var(--brand);font-size:var(--text)}
+.solo,.selfResult{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.solo .selfStem,.selfResult .advice{margin:0}
+.solo .auditPic{max-height:32vh;margin:auto;object-fit:contain}
+.solo textarea{font-size:var(--heading);min-height:80px}
+.selfResult .row{gap:8px}
+.selfResult .btn{flex:auto}
+@media(max-width:720px){
+  .selfLead{padding:16px}
+  .selfLead h3{font-size:var(--heading)}
+  .selfResult .btn{padding-inline:8px}
+}

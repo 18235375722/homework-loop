@@ -4,6 +4,7 @@
 老师建账号后，学生在任何设备登录看到的都是同一份数据。
 """
 import hashlib
+import json
 from contextvars import ContextVar
 from contextlib import closing
 import secrets
@@ -196,7 +197,8 @@ def init():
     c.executescript(SCHEMA)
     # 初始教师保留管理权限。原有学生、作业和会话默认都属于原班级。
     for table, columns in {
-        "items":{"stem":"TEXT NOT NULL DEFAULT ''"},
+        "items":{"stem":"TEXT NOT NULL DEFAULT ''",
+                 "review_day":"TEXT NOT NULL DEFAULT ''", "review_due":"TEXT NOT NULL DEFAULT ''"},
         "users":{"class_id":"INTEGER NOT NULL DEFAULT 1","teaches":"TEXT NOT NULL DEFAULT ''"},
         "sessions":{"selected_class":"INTEGER NOT NULL DEFAULT 1","selected_subject":"TEXT NOT NULL DEFAULT ''"},
         "tasks":{"class_id":"INTEGER NOT NULL DEFAULT 1","paper":"TEXT NOT NULL DEFAULT ''"},
@@ -634,8 +636,10 @@ def fix_item(item_id, correct: bool, actor=None):
     moved = 1 if int(row["correct"]) != new else 0
     c.execute(
         "UPDATE items SET correct=?, fixed=1, need_review=0, mastered=CASE WHEN correct=? THEN mastered ELSE 0 END,"
+        " review_day=CASE WHEN correct=? THEN review_day ELSE '' END,"
+        " review_due=CASE WHEN correct=? THEN review_due ELSE '' END,"
         " changed=CASE WHEN changed=1 THEN 1 ELSE ? END WHERE id=?",
-        (new, new, moved, item_id),
+        (new, new, new, new, moved, item_id),
     )
     _event(c, row["sub_id"], item_id, "教师核定", new, None, "改判" if moved else "确认", actor)
     _recalculate(c, row["sub_id"])
@@ -796,14 +800,24 @@ def item_by_id(item_id):
     return dict(row) if row else None
 
 
-def item_owner(item_id):
-    """这道题属于哪个学生（用来判断能不能看）。"""
-    c = conn()
-    row = c.execute(
-        "SELECT s.uid FROM v_items i JOIN v_subs s ON s.id=i.sub_id WHERE i.id=?", (item_id,)
-    ).fetchone()
-    c.close()
-    return row["uid"] if row else None
+# 错题本、复习、变式题和教师名单共用同一条核定规则。s 为班级范围内的提交，i 为单题。
+_CONFIRMED = """s.status IN ('ok','check') AND COALESCE(s.verify,'')!='pending'
+                 AND (i.fixed=1 OR (i.need_review=0 AND i.conf>=:threshold))"""
+
+
+def item_status(item_id):
+    with closing(conn()) as c:
+        return c.execute(f"""SELECT s.uid,({_CONFIRMED}) AS confirmed
+                             FROM items i JOIN v_subs s ON s.id=i.sub_id WHERE i.id=:item""",
+                         dict(threshold=REVIEW_CONF, item=item_id)).fetchone()
+
+
+def review_reference(item):
+    if item["fixed"] and item["correct"]:
+        return item["answer"] or item["correct_answer"] or ""
+    if item["changed"] and item["answer"] == item["correct_answer"]:
+        return ""
+    return item["correct_answer"] or ""
 
 
 def set_item_similar(item_id, text):
@@ -814,7 +828,7 @@ def set_item_similar(item_id, text):
 
 
 def _latest_ok_subs(where="", args=()):
-    """每个学生每份作业只取最新那次成功提交，避免重复提交把错题本算重。"""
+    """每个学生每份作业只取最新那次成功提交，避免重复提交影响班级统计。"""
     c = conn()
     rows = c.execute(
         "SELECT s.*, t.title AS task_title, t.subject AS subject "
@@ -845,71 +859,116 @@ def _items_of(sub_ids, *, compact=False):
     return out
 
 
+# 错题按题收录，教师看板的成绩统计仍然使用 _latest_ok_subs。
+def review_material(c, uid):
+    """错题本逐次保留错答。仅每日练习合并重复题，避免同一天反复练同一道。"""
+    rows = c.execute(f"""
+        SELECT s.task_id,s.id AS sub_id,s.at,s.photo,s.status,s.verify,t.title AS task,t.subject,t.paper,
+               i.id,i.seq,i.no,i.stem,i.point,i.answer,i.correct_answer,i.correct,i.error_type,i.analysis,
+               i.conf,i.fixed,i.changed,i.mastered,i.review_day,i.review_due,({_CONFIRMED}) AS confirmed
+        FROM v_subs s JOIN v_tasks t ON t.id=s.task_id
+        LEFT JOIN items i ON i.sub_id=s.id
+        WHERE s.uid=:uid ORDER BY s.id DESC,i.seq
+    """, dict(uid=uid, threshold=REVIEW_CONF))
+    info = dict(waiting=0, grading=0, retry=0)
+    submissions, questions, papers = {}, {}, {}
+    confirmed, stems = [], {}
+    for r in rows:
+        tid, sid = r["task_id"], r["sub_id"]
+        if sid not in submissions:
+            submissions[sid] = tid
+            if r["status"] == "grading" or r["verify"] == "pending":
+                info["grading"] += 1
+            elif r["status"] in ("error", "blur"):
+                info["retry"] += 1
+        if not r["confirmed"]:
+            if r["id"] and r["status"] in ("ok", "check") and r["verify"] != "pending":
+                info["waiting"] += 1
+            continue
+        no = (r["no"] or "").strip() or str(r["seq"])
+        stem = (r["stem"] or "").strip()
+        if r["paper"] and no.isdecimal() and len(no) < 4:
+            if tid not in papers:
+                try:
+                    papers[tid] = json.loads(r["paper"])
+                except ValueError:
+                    papers[tid] = []
+            paper = papers[tid]
+            if isinstance(paper, list) and 0 < int(no) <= len(paper) and isinstance(paper[int(no)-1], str):
+                stem = paper[int(no)-1] or stem
+        # 有的正答没有抄录题干。仅在同作业、同题号和同参考答案唯一对应时关联题干。
+        match = (tid, no, (r["correct_answer"] or "").strip())
+        if stem:
+            stems.setdefault(match, set()).add(" ".join(stem.split()))
+        confirmed.append((r, match, stem))
+    attempts, totals = {}, {}
+    for sid, tid in reversed(submissions.items()):
+        totals[tid] = totals.get(tid, 0) + 1
+        attempts[sid] = totals[tid]
+    wrongs = []
+    for r, match, stem in confirmed:
+        tid, no, answer = match
+        names = stems.get(match, ())
+        if not stem and len(names) == 1:
+            stem = next(iter(names))
+        key = (tid, no, " ".join(stem.split()) or answer)
+        newer = questions.get(key)
+        if newer and r["correct"]:
+            continue
+        item = {k:r[k] for k in ("id","sub_id","seq","at","task","subject","photo","answer",
+                                   "analysis","conf","review_day","review_due")}
+        if r["changed"]:
+            item["analysis"] = ""
+        reason = r["error_type"] or ("未分类" if (r["answer"] or "").strip() else "未作答")
+        corrected = bool(newer and (not newer["mistakes"] or newer["corrected"]))
+        item.update(no=no, stem=stem, point=r["point"] or "综合", need_review=False,
+                    task_id=tid, attempt=attempts[r["sub_id"]], attempts=totals[tid],
+                    correct_answer=review_reference(r), mastered=bool(r["mastered"]),
+                    error_type="老师改判" if r["changed"] else reason,
+                    mistakes=int(not r["correct"]), corrected=corrected)
+        if not r["correct"]:
+            wrongs.append(item)
+        if newer and newer["mistakes"]:
+            newer["mistakes"] += 1
+        else:
+            questions[key] = item.copy()
+    info.update(confirmed=len(confirmed), submissions=len(submissions), assignments=len(totals))
+    return wrongs, list(questions.values()), info
+
+
 def mark_mastered(uid, item_id, mastered):
-    """学生自评独立于批改，只有本人已定稿的错题可标记。"""
-    c = conn()
-    cur = c.execute(
-        "UPDATE items SET mastered=? WHERE id=? AND correct=0 "
-        "AND (fixed=1 OR (need_review=0 AND conf>=?)) "
-        "AND sub_id IN (SELECT id FROM v_subs WHERE uid=? AND status='ok' AND verify!='pending')",
-        (int(mastered), item_id, REVIEW_CONF, uid),
-    )
-    c.commit()
-    c.close()
-    return cur.rowcount == 1
+    """自评仅针对本人的已确认错题，同卷其他题待核定不影响此题。"""
+    with closing(conn()) as c, c:
+        cur = c.execute(f"""
+            UPDATE items SET mastered=:value WHERE id IN (
+                SELECT i.id FROM items i JOIN v_subs s ON s.id=i.sub_id
+                WHERE i.id=:item AND i.correct=0 AND s.uid=:uid AND {_CONFIRMED})
+        """, dict(value=int(mastered), item=item_id, uid=uid, threshold=REVIEW_CONF))
+        return cur.rowcount == 1
+
+
+def student_book(uid):
+    with closing(conn()) as c:
+        user = c.execute("SELECT username,name FROM v_users WHERE role='student' AND id=?", (uid,)).fetchone()
+        if not user:
+            return None
+        wrongs, _, info = review_material(c, uid)
+    for q in wrongs:
+        q.pop("mistakes")
+        q.pop("review_day")
+        q.pop("review_due")
+    scores = [s["score"] for s in _latest_ok_subs("AND s.uid=?", (uid,))]
+    return dict(uid=uid, no=user["username"], name=user["name"], subs=len(scores),
+                avg=round(sum(scores)/len(scores), 1) if scores else 0,
+                wrongs=wrongs, wrong=len(wrongs), points=_top_points(wrongs, 3), **info)
 
 
 def wrong_book(uid=None):
-    """错题本。uid 给了就只看这个学生，否则全班。
-    返回 [每个学生 {uid,no,name,subs,wrongs:[...]}]"""
-    where, args = ("AND s.uid=?", (uid,)) if uid else ("", ())
-    subs = _latest_ok_subs(where, args)
-    items = _items_of([s["id"] for s in subs])
-
-    c = conn()
-    users = {r["id"]: dict(r) for r in c.execute("SELECT * FROM v_users WHERE role='student'").fetchall()}
-    c.close()
-
-    people = {}
-    for s in subs:
-        p = people.setdefault(s["uid"], {
-            "uid": s["uid"], "no": s["no"], "name": s["name"],
-            "subs": 0, "scored": [], "wrongs": [],
-        })
-        p["subs"] += 1
-        p["scored"].append(s["score"])
-        for it in items.get(s["id"], []):
-            if it["correct"]:
-                continue
-            p["wrongs"].append({
-                "id": it["id"], "sub_id": s["id"], "seq": it["seq"], "no": it["no"],
-                "point": it["point"] or "综合", "answer": it["answer"],
-                "correct_answer": it["correct_answer"], "error_type": it["error_type"] or "未作答",
-                "analysis": it["analysis"] or "", "similar": it["similar"] or "",
-                "conf": it["conf"], "mastered": bool(it["mastered"]), "photo": s["photo"],
-                "need_review": s["verify"] == "pending" or (not it["fixed"] and
-                                bool(it["need_review"] or it["conf"] < REVIEW_CONF)),
-                "task": s["task_title"], "subject": s["subject"], "at": s["at"],
-            })
-
-    out = []
-    for p in people.values():
-        sc = p["scored"]
-        p["avg"] = round(sum(sc) / len(sc), 1) if sc else 0
-        p["wrong"] = len(p["wrongs"])
-        p["points"] = _top_points(p["wrongs"], 3)
-        p.pop("scored")
-        p["wrongs"].sort(key=lambda x: (-x["sub_id"], x["seq"]))
-        out.append(p)
-    # 没交过作业的学生也要出现在班级名单里（只有看全班时才补）
-    if not uid:
-        listed = {p["uid"] for p in out}
-        for u in users.values():
-            if u["id"] not in listed:
-                out.append({"uid": u["id"], "no": u["username"], "name": u["name"],
-                            "subs": 0, "avg": 0, "wrong": 0, "points": [], "wrongs": []})
-    out.sort(key=lambda x: (0, int(x["no"])) if str(x["no"]).isdigit() else (1, str(x["no"])))
-    return out
+    """兼容已有单人和全班查询，单人无定稿、无错题时返回空列表。"""
+    if uid is not None:
+        book = student_book(uid)
+        return [book] if book and (book["subs"] or book["wrong"]) else []
+    return [student_book(u["id"]) for u in students()]
 
 
 def _top_points(wrongs, n=3):
@@ -926,6 +985,15 @@ def class_report():
     with closing(conn()) as c:
         people = {r["id"]:dict(uid=r["id"], no=r["username"], name=r["name"], scores=[], errors=[])
                   for r in c.execute("SELECT id,username,name FROM v_users WHERE role='student'")}
+
+        # 名单上的错题本计数涵盖历次作业，班级平均分和错题率仍只看最新定稿。
+        for row in c.execute(f"""
+            SELECT s.uid,COUNT(DISTINCT s.id) AS attempts,
+                   SUM(CASE WHEN i.correct=0 AND {_CONFIRMED} THEN 1 ELSE 0 END) AS n
+            FROM v_subs s LEFT JOIN items i ON i.sub_id=s.id GROUP BY s.uid
+        """, dict(threshold=REVIEW_CONF)):
+            if row["uid"] in people:
+                people[row["uid"]].update(attempts=row["attempts"], book_count=row["n"])
 
     total_items = wrong_items = 0
     by_point, by_type = {}, {}

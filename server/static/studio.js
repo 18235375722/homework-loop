@@ -629,24 +629,96 @@ async function refreshProject(){
 document.addEventListener('keydown',e=>{if(e.key==='Escape')endProject()});
 
 async function loadGrowth(){
-  const session=S;
+  const session=S,id=S.growthRequest=(S.growthRequest||0)+1;
+  S.growthError=false;
+  if(!S.growth&&S.stab==='growth')render();
   try{
     const j=await api('/api/growth');
-    if(session===S){S.growth=j.tasks;if(S.stab==='growth')render()}
-  }catch(e){toast(e.message)}
+    if(session!==S||id!==S.growthRequest)return;
+    S.growth=j.tasks;S.personal=j.personal;
+  }catch(e){
+    if(session!==S||id!==S.growthRequest)return;
+    S.growthError=true;toast(e.message);
+  }
+  if(S.stab==='growth')render();
 }
+
+function personalSummary(){
+  const p=S.personal;
+  if(!p)return '';
+  const n=p.cards.length,first=p.cards[0];
+  const title=n?(first.mistakes?'错题重练':'温故练习'):p.done?'今天的自主复习已完成':'自主复习';
+  const detail=n?`${esc(first.point)} · ${esc(first.task)} · 第 ${esc(first.no)} 题`:
+    p.due?'下次复习　'+esc(p.due):studyNotice(p)||'提交作业后，这里会按批改结果安排复习。';
+  return `<div class="selfLead"><div class="row">
+    <span class="tag green">${icon('seed')} 自主复习</span>
+    ${n||p.done?`<span class="muted">今日已练 ${p.done} / ${n+p.done} 题</span>`:''}
+    <div class="spacer"></div><button class="quietLink" onclick="loadGrowth()">${icon('refresh')}刷新</button>
+    </div>
+    <h3>${title}</h3><div class="selfTopic">${detail}</div>
+    <div class="row">${n?`<button class="btn red" onclick="startSelfReview()">${p.done?'继续复习':'开始复习'}${icon('arrow')}</button>`:''}
+      ${p.confirmed?`<button class="btn" onclick="setStab('wrong')">我的错题本</button>`:
+        `<button class="btn" onclick="setStab('work')">查看作业</button>`}
+    </div></div>`;
+}
+function startSelfReview(){
+  const q=S.personal?.cards[0];
+  if(!q)return;
+  const src=q.photo?'/uploads/'+encodeURIComponent(q.photo):'';
+  panel(q.point,`<div class="solo" data-item="${q.id}">
+    <div class="muted">${esc(q.task)}${q.attempts>1?' · 第 '+q.attempt+' 次提交':''} · 第 ${esc(q.no)} 题</div>
+    ${q.stem?`<p class="selfStem">${fmtOpts(q.stem)}</p>`:''}
+    ${src?`<button type="button" class="quietLink" data-src="${esc(src)}" onclick="viewPhoto(this.dataset.src)">${icon('photo')}查看原卷</button>`:''}
+    ${!q.stem&&src?`<img class="auditPic clickable" decoding="async" alt="原卷预览" data-sheet="${esc(src)}" onclick="viewPhoto(this.dataset.sheet)">`:''}
+    ${!q.stem?'<div>请对照原作业，独立重做这道题。</div>':''}
+    <textarea aria-label="本次作答" placeholder="写下答案，或在纸上作答" rows="2" maxlength="1200"></textarea>
+    <div class="selfResult"><button class="btn red" onclick="checkSelfReview(this)">核对答案</button></div>
+    </div>`,'selfReview');
+}
+
+async function checkSelfReview(button,remembered){
+  const session=S,box=button.closest('.solo'),result=box.querySelector('.selfResult');
+  if(box.busy)return;
+  box.busy=true;
+  try{
+    const response=await postJSON('/api/review/'+box.dataset.item,{day:S.personal.day,remembered});
+    if(session!==S)return;
+    if(remembered===undefined){
+      if(!box.isConnected)return;
+      result.innerHTML=`<div class="advice"><b>参考答案</b><p>${esc(response.reference)||'请结合老师的批注核对。'}</p>
+        ${response.analysis?nl(response.analysis):''}</div><div class="muted">自评只调整复习时间，不改变成绩。</div>
+        <div class="row"><button class="btn" onclick="checkSelfReview(this,false)">明天再练</button>
+          <button class="btn red" onclick="checkSelfReview(this,true)">会了，三天后复习</button></div>`;
+      result.scrollIntoView({block:'nearest'});
+      return;
+    }
+    S.personal=response.personal;
+    if($('personalPlan'))$('personalPlan').innerHTML=personalSummary();
+    if(box.isConnected)closeModal();
+    toast('已安排在 '+response.due+' 复习');
+  }catch(e){
+    if(session!==S)return;
+    toast(e.message);
+    if(e.status===409&&box.isConnected){closeModal();loadGrowth()}
+  }finally{box.busy=false}
+}
+
 function growthView(){
   const rows=S.growth||[];
-  return `<div class="wrap slim">${studentTabs()}<div class="card hero"><div class="eyebrow">${icon('seed')} 我的复习</div>
-    <h3>今天有 ${rows.filter(x=>x.q).length} 道练习</h3><p>先独立作答，再标记把握程度。教师也可以登记纸笔作答。没把握时，系统会为新课提前安排复习。</p>
-    <button class="btn sm" onclick="loadGrowth()">刷新任务</button></div>
+  if(!S.growth)return `<div class="wrap slim">${studentTabs()}<div class="card empty">${S.growthError?
+    '<p>成长计划读取失败</p><button class="btn sm" onclick="loadGrowth()">重试</button>':'正在读取成长计划…'}</div></div>`;
+  const count=rows.filter(r=>r.q).length;
+  return `<div class="wrap slim">${studentTabs()}
+    ${S.growthError?'<div class="msg warn">更新失败，当前显示上次的记录。<button class="btn sm" onclick="loadGrowth()">重试</button></div>':''}
+    <section id="personalPlan">${personalSummary()}</section>
+    <div class="classPracticeHead"><h3>老师布置的练习</h3>${count?`<b>今日待做 ${count} 题</b>`:''}</div>
     ${rows.map(r=>`<div class="card"><div class="row"><h3>${esc(r.point)}</h3><span class="tag green">${r.pending?(stages[r.step]||(r.delayed?'延时验证':'课前回练')):esc(r.signal)}</span></div>
       <p class="muted">${esc(r.title)} · ${levels[r.level]}</p>
       <div>${trail(r.history)}</div>
-      ${r.q?`<p><b>${esc(r.q)}</b></p><form class="growthForm" onsubmit="answerGrowth(event,${r.lesson},${r.step})">
+      ${r.q?`<p><b>${esc(r.q)}</b></p><form class="growthForm" data-round="${r.lesson}-${r.step}" onsubmit="answerGrowth(event,${r.lesson},${r.step})">
       <input type="text" required maxlength="100" name="answer" placeholder="填写简短答案" aria-label="作答">
       <select name="confidence" required aria-label="把握程度"><option value="">有多大把握？</option><option value="sure">有把握</option><option value="normal">一般</option><option value="guess">没把握</option></select>
-      <button class="btn red">提交本轮答案</button></form>`:r.pending?`<p>下次复习　${r.due}</p>`:`<p>${esc(r.guide||'')}</p><p>${r.history.at(-1)?.correct?'试着向同学解释你的方法。':'对照方法订正，留意老师安排的回练。'}</p>`}</div>`).join('')||`<div class="card empty">${S.growth?'还没有老师发布的练习':'读取中…'}</div>`}</div>`;
+      <button class="btn red">提交本轮答案</button></form>`:r.pending?`<p>下次复习　${esc(r.due)}</p>`:`<p>${esc(r.guide||'')}</p><p>${r.history.at(-1)?.correct?'试着向同学解释你的方法。':'对照方法订正，留意老师安排的回练。'}</p>`}</div>`).join('')||'<div class="card muted">暂时没有分配给你的课堂练习。老师开课后，分配的练习会显示在这里。</div>'}</div>`;
 }
 async function answerGrowth(e,id,step){
   e.preventDefault();const f=e.target;if(f.busy)return;f.busy=true;

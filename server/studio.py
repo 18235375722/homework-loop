@@ -236,6 +236,25 @@ def save_lesson(c, task, point, people, cards, guide, sample, planned):
     return lid
 
 
+def personal_plan(c, uid, day):
+    """每日最多三题，独立于授课、班级复测和原始成绩。"""
+    _, material, info = db.review_material(c, uid)
+    today = day.isoformat()
+    done = sum(q["review_day"] == today for q in material)
+    ready = [q for q in material if q["review_due"] <= today and q["review_day"] != today]
+    ready.sort(key=lambda q: (not bool(q["mistakes"]), q["mastered"], q["corrected"],
+                              not q["review_due"], q["review_due"], -q["mistakes"]))
+    limit = max(0, 3 - done)
+    later = [q["review_due"] for q in material if q["review_due"] > today]
+    if len(ready) > limit:
+        later.append((day + timedelta(days=1)).isoformat())
+    cards = []
+    for q in ready[:limit]:
+        card = {k:q[k] for k in ("id","no","point","subject","task","stem","photo","mistakes","corrected","attempt","attempts")}
+        cards.append(card)
+    return dict(day=today, done=done, cards=cards, due=min(later, default=""), **info)
+
+
 def register(app, need, static):
     def teacher(r):
         u = need(r, "teacher")
@@ -498,8 +517,31 @@ def register(app, need, static):
                 if row['pending']:
                     row.pop('guide',None)
                 out.append(row)
+            personal = personal_plan(c, user["id"], date.today())
         out.sort(key=lambda r: not r['pending'])
-        return {"tasks":out}
+        return {"tasks":out, "personal":personal}
+
+    @app.post("/api/review/{item_id}")
+    def self_review(request: Request, item_id: int, payload: dict):
+        user = need(request, "student")
+        if not user:
+            raise HTTPException(403, "请以学生身份复习")
+        day = date.today()
+        with closing(db.conn()) as c, c:
+            c.execute("BEGIN IMMEDIATE")
+            plan = personal_plan(c, user["id"], day)
+            if payload.get("day") != plan["day"] or not any(q["id"] == item_id for q in plan["cards"]):
+                raise HTTPException(409, "练习已更新，请刷新成长计划")
+            # 学生先做题，再取本人已批改的参考答案。自评只调整下次复习日期。
+            if "remembered" not in payload:
+                item = c.execute("SELECT * FROM v_items WHERE id=?", (item_id,)).fetchone()
+                return {"reference":db.review_reference(item), "analysis":"" if item["changed"] else item["analysis"]}
+            remembered = payload["remembered"]
+            if type(remembered) is not bool:
+                raise HTTPException(400, "请选择复习情况")
+            due = (day + timedelta(days=3 if remembered else 1)).isoformat()
+            c.execute("UPDATE items SET review_day=?,review_due=? WHERE id=?", (day.isoformat(),due,item_id))
+            return {"due":due, "personal":personal_plan(c, user["id"], day)}
 
     @app.post("/api/growth/{lid}")
     def practice(request:Request,lid:int,payload:dict):

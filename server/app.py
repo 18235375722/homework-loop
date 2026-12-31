@@ -775,14 +775,10 @@ def wrongbook(request: Request, uid: int = 0):
         uid = u["id"]
     elif not uid:
         return JSONResponse({"ok": False, "error": "请指定学生"}, status_code=400)
-    if not db.student_by_uid(uid):
+    book = db.student_book(uid)
+    if book is None:
         return JSONResponse({"ok":False,"error":"没有这个学生"},status_code=404)
-    book = db.wrong_book(uid)
-    if book:
-        return {"ok": True, "student": book[0]}
-    return {"ok": True, "student": {"uid": uid, "no": "", "name": db.name_of(uid),
-                                    "subs": 0, "avg": 0, "wrong": 0,
-                                    "points": [], "wrongs": []}}
+    return {"ok":True,"student":book}
 
 
 @app.post("/api/items/{item_id}/mastery")
@@ -837,8 +833,12 @@ async def item_similar(request: Request, item_id: int, payload: dict = None):
     it = db.item_by_id(item_id)
     if not it:
         return JSONResponse({"ok": False, "error": "这道题不存在"}, status_code=404)
-    if u["role"] == "student" and db.item_owner(item_id) != u["id"]:
-        return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
+    if u["role"] == "student":
+        sub = db.item_status(item_id)
+        if not sub or sub["uid"] != u["id"]:
+            return JSONResponse({"ok": False, "error": "无权限"}, status_code=403)
+        if not sub["confirmed"]:
+            return JSONResponse({"ok": False, "error": "这道题还在核定中"}, status_code=409)
 
     if (payload or {}).get("refresh"):
         db.set_item_similar(item_id, "")
